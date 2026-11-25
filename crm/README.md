@@ -1,0 +1,28 @@
+# CRM unificado · crm.lancamentobarra.com.br
+
+Um só CRM para os leads de todos os empreendimentos (ON Resort, Swell, Coupé, aulateste2 e os próximos).
+
+- **Painel:** `https://crm.lancamentobarra.com.br` · login padrão **admin / admin** (o Secret `CRM_SENHA` troca a senha).
+- **Seletor de empreendimento** no topo (ou "Todos"), com indicadores, pipeline, lista e CSVs filtrados.
+- **Um card por empreendimento:** se a mesma pessoa (mesmo telefone) se cadastrar em dois empreendimentos, cada um tem seu card e sua etapa; a ficha avisa e leva ao outro card.
+- **Empreendimentos:** botão no topo para cadastrar, renomear, escolher cor, pixel da Meta, site e ativar/desativar. Empreendimento desconhecido enviado por uma landing é criado automaticamente.
+- **Importar leads dos CRMs antigos:** botão na tela de Empreendimentos. Copia leads e histórico dos bancos `onresort-crm`, `swell-crm`, `coupe-crm` e `aulateste2-crm`. Pode repetir sem duplicar (cada lead antigo fica marcado).
+- **Meta:** evento padrão Lead + eventos personalizados por etapa (`CRM_*`), usando o **pixel de cada empreendimento** e o token do Secret `Apimeta`. Empreendimento sem pixel não envia eventos.
+- **Google Ads:** "CSV Google Ads" exporta conversões off-line (gclid) do empreendimento selecionado.
+
+## Deploy (Workers Builds)
+1. Cloudflare → Workers & Pages → **Create → Import a repository** → este repositório.
+2. **Project name:** `crm` · **Root directory:** `crm` · **Build command:** (vazio) · **Deploy command:** `npx wrangler deploy`.
+3. O `wrangler.jsonc` já cria o domínio `crm.lancamentobarra.com.br` e liga o banco `crm-unificado` e os bancos antigos.
+4. Em **Settings → Variables and Secrets**, adicione o Secret `Apimeta` (token da API de Conversões) e, quando quiser, `CRM_SENHA`.
+
+## Ligar uma landing page
+POST JSON para `https://crm.lancamentobarra.com.br/api/leads` (CORS liberado):
+
+```json
+{ "empreendimento": "swell", "nome": "…", "telefone": "…", "email": "…", "interesse": "…",
+  "origem": "…", "cta": "…", "event_id": "…", "fbp": "…", "fbc": "…", "pagina": "…",
+  "utm_source": "…", "utm_campaign": "…", "gclid": "…" }
+```
+
+Landings que rodam em Worker podem encaminhar pelo servidor (como o ON Resort faz em `src/worker.js`, função `forwardToCrm`), enviando também `client_ip`, `client_user_agent` e `cidade`.

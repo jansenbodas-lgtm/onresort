@@ -27,7 +27,10 @@ No **Cloudflare Pages**: comando de build `npm run build` e diretório de saída
 
 Qualquer hospedagem estática serve: Netlify, Vercel, Cloudflare Pages, GitHub Pages ou a hospedagem atual do site (basta subir os arquivos para a pasta `/onresort`).
 
-## CRM de leads (Worker `onresort`)
+## CRM unificado
+Os leads deste site vão para o **CRM unificado** de todos os empreendimentos (`crm/`, `https://crm.lancamentobarra.com.br`), com o código `on-resort` (variáveis `CRM_URL` e `EMPREENDIMENTO` no `wrangler.jsonc`). Se o CRM unificado estiver fora do ar, o lead é gravado no banco local abaixo e pode ser importado depois pelo botão "Importar leads dos CRMs antigos". O `/admin` deste site redireciona para o CRM unificado. Veja `crm/README.md`.
+
+## CRM local (reserva) · Worker `onresort`
 
 O site roda como Cloudflare Worker com arquivos estáticos (`wrangler.jsonc` + `src/worker.js`).
 Todo lead (formulários e popup do WhatsApp) é gravado no CRM, mesmo que a pessoa não conclua a conversa no WhatsApp.

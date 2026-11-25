@@ -279,6 +279,41 @@ async function addNote(id, request, env) {
   return json({ ok: true, lead: await getLead(env.DB, id) }, 201);
 }
 
+/* ---------- CRM unificado (crm.lancamentobarra.com.br) ---------- */
+async function forwardToCrm(request, env) {
+  let body;
+  try { body = await request.clone().json(); } catch { return null; }
+  const cf = request.cf || {};
+  const payload = {
+    ...body,
+    empreendimento: env.EMPREENDIMENTO || "on-resort",
+    empreendimento_nome: env.EMPREENDIMENTO_NOME || "ON Resort Cidade Jardim",
+    client_ip: request.headers.get("cf-connecting-ip") || undefined,
+    client_user_agent: request.headers.get("user-agent") || undefined,
+    cidade: [cf.city, cf.region].filter(Boolean).join(" / ") || undefined
+  };
+  try {
+    const r = await fetch(env.CRM_URL.replace(/\/$/, "") + "/api/leads", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (r.status >= 500) throw new Error("CRM respondeu " + r.status);
+    const text = await r.text();
+    return new Response(text, { status: r.status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+  } catch (err) {
+    console.error("CRM unificado indisponível, gravando localmente:", err.message);
+    return null;
+  }
+}
+async function crmOnline(env) {
+  try {
+    const r = await fetch(env.CRM_URL.replace(/\/$/, "") + "/api/health", { signal: AbortSignal.timeout(2500) });
+    return r.ok;
+  } catch { return false; }
+}
+
 async function handleApi(request, env, url, ctx) {
   if (!env.DB) return json({ ok: false, error: "Banco de dados não configurado (binding DB)." }, 500);
   await ensureSchema(env.DB);
@@ -287,7 +322,14 @@ async function handleApi(request, env, url, ctx) {
   if (parts[0] !== "leads") return json({ ok: false, error: "Rota não encontrada." }, 404);
   const admin = isAdmin(request, env);
 
-  if (parts.length === 1 && m === "POST") return createLead(request, env, admin, ctx); // público
+  if (parts.length === 1 && m === "POST") {
+    // leads do site vão para o CRM unificado; se ele estiver fora do ar, ficam aqui como reserva
+    if (env.CRM_URL && !admin) {
+      const enviado = await forwardToCrm(request, env);
+      if (enviado) return enviado;
+    }
+    return createLead(request, env, admin, ctx); // público
+  }
   if (!admin) return unauthorized();
   if (parts.length === 1 && m === "GET") return listLeads(url, env);
 
@@ -375,6 +417,10 @@ export default {
       }
     }
     if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
+      // o painel agora é o CRM unificado; o painel local só aparece se ele estiver fora do ar
+      if (env.CRM_URL && await crmOnline(env)) {
+        return Response.redirect(env.CRM_URL.replace(/\/$/, "") + "/?emp=" + encodeURIComponent(env.EMPREENDIMENTO || "on-resort"), 302);
+      }
       if (!isAdmin(request, env)) return unauthorized();
       return new Response(ADMIN_HTML, {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" }

@@ -1,0 +1,31 @@
+{
+  // CRM unificado de todos os empreendimentos — Worker "crm"
+  // Deploy (Workers Builds): diretório raiz "crm", comando de deploy "npx wrangler deploy".
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "crm",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-06-01",
+  "routes": [
+    { "pattern": "crm.lancamentobarra.com.br", "custom_domain": true }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "crm-unificado",
+      "database_id": "dd1f3173-e7bc-4894-99ab-b31f0d5228b0"
+    },
+    // bancos dos CRMs antigos (somente leitura, usados pelo botão "Importar leads dos CRMs antigos")
+    { "binding": "OLD_ONRESORT", "database_name": "onresort-crm", "database_id": "65fe54a8-ab73-40ff-bc1f-355da5984443" },
+    { "binding": "OLD_SWELL", "database_name": "swell-crm", "database_id": "e266bf3b-c807-4394-9eb3-8f2f2e477a1e" },
+    { "binding": "OLD_COUPE", "database_name": "coupe-crm", "database_id": "df32d7f9-94e1-4cd7-b2dd-3370a4a1a43d" },
+    { "binding": "OLD_AULATESTE2", "database_name": "aulateste2-crm", "database_id": "5d8bba43-1214-426a-8bed-59ee45da75fd" }
+  ],
+  "rules": [
+    { "type": "Text", "globs": ["**/*.html"], "fallthrough": true }
+  ],
+  // Secrets no painel (Workers > crm > Settings > Variables and Secrets):
+  //   CRM_SENHA (troca a senha padrão "admin"), Apimeta (token da API de Conversões da Meta),
+  //   LEAD_WEBHOOK_URL (opcional), META_TEST_EVENT_CODE (opcional)
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}

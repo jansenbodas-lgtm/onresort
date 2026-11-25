@@ -25,7 +25,11 @@
     // Secret META_CAPI_TOKEN no painel do Cloudflare, nunca neste arquivo.
     "META_PIXEL_ID": "650460263189144",
     // domínio oficial: o endereço *.workers.dev redireciona para cá
-    "SITE_URL": "https://onresort.lancamentobarra.com.br"
+    "SITE_URL": "https://onresort.lancamentobarra.com.br",
+    // CRM unificado: os leads deste site vão para lá com o código abaixo
+    "CRM_URL": "https://crm.lancamentobarra.com.br",
+    "EMPREENDIMENTO": "on-resort",
+    "EMPREENDIMENTO_NOME": "ON Resort Cidade Jardim"
   },
   "keep_vars": true,
   "observability": { "enabled": true }

@@ -1,0 +1,452 @@
+// CRM unificado de todos os empreendimentos (crm.lancamentobarra.com.br)
+// - "/"                    painel (login padrão admin/admin; CRM_SENHA substitui a senha)
+// - POST /api/leads        público (landing pages enviam leads com "empreendimento")
+// - /api/leads...          leitura, edição, notas, CSV e CSV Google Ads (com login)
+// - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
+import ADMIN_HTML from "./admin.html";
+import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
+
+export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "proposta", "venda", "sem_interesse", "perdido"];
+export const STAGE_LABEL = {
+  novo: "Novo lead",
+  tentando_contato: "Tentando contato",
+  consegui_falar: "Consegui falar",
+  visita_marcada: "Marcou visita",
+  visitou: "Visitou",
+  proposta: "Fez proposta",
+  venda: "Venda fechada",
+  sem_interesse: "Sem interesse",
+  perdido: "Perdido"
+};
+const EDITABLE = ["nome", "telefone", "email", "interesse", "objetivo", "origem", "cta", "unidade", "valor", "visita_em", "proxima_acao", "motivo_perda", "observacoes"];
+const TIPOS_ATIVIDADE = ["nota", "ligacao", "whatsapp", "email", "visita"];
+const UTM = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "gclid", "fbclid"];
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS empreendimentos (slug TEXT PRIMARY KEY, nome TEXT NOT NULL, cor TEXT, meta_pixel_id TEXT, site_url TEXT, ativo INTEGER NOT NULL DEFAULT 1, ordem INTEGER NOT NULL DEFAULT 100, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`,
+  `CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY AUTOINCREMENT, empreendimento TEXT NOT NULL DEFAULT 'geral', created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), nome TEXT NOT NULL, telefone TEXT NOT NULL, telefone_digitos TEXT, email TEXT, interesse TEXT, objetivo TEXT, stage TEXT NOT NULL DEFAULT 'novo', origem TEXT, cta TEXT, unidade TEXT, valor REAL, visita_em TEXT, proxima_acao TEXT, motivo_perda TEXT, observacoes TEXT, utm_source TEXT, utm_medium TEXT, utm_campaign TEXT, utm_term TEXT, utm_content TEXT, gclid TEXT, fbclid TEXT, referrer TEXT, pagina TEXT, cidade TEXT, user_agent TEXT, fbp TEXT, fbc TEXT, client_ip TEXT, legado TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_emp_tel ON leads(empreendimento, telefone_digitos)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_tel ON leads(telefone_digitos)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_stage ON leads(stage)`,
+  `CREATE INDEX IF NOT EXISTS idx_leads_updated ON leads(updated_at)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_leads_legado ON leads(legado) WHERE legado IS NOT NULL`,
+  `CREATE TABLE IF NOT EXISTS atividades (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), tipo TEXT NOT NULL DEFAULT 'nota', texto TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_ativ_lead ON atividades(lead_id)`
+];
+let schemaOk = false;
+async function ensureSchema(db) {
+  if (schemaOk) return;
+  await db.batch(SCHEMA.map((s) => db.prepare(s)));
+  schemaOk = true;
+}
+
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "POST, OPTIONS",
+  "access-control-allow-headers": "content-type",
+  "access-control-max-age": "86400"
+};
+const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
+  status,
+  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra }
+});
+const clean = (v, max = 500) => (v == null ? null : String(v).trim().slice(0, max) || null);
+const now = () => new Date().toISOString();
+const digitsOf = (t) => String(t || "").replace(/\D/g, "");
+const slugify = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+
+async function readBody(request) {
+  const type = request.headers.get("content-type") || "";
+  if (type.includes("application/json")) return request.json();
+  if (type.includes("form")) return Object.fromEntries(await request.formData());
+  try { return JSON.parse(await request.text()); } catch { return {}; }
+}
+
+/* ---------- Autenticação (HTTP Basic) ---------- */
+function same(a, b) {
+  const ea = new TextEncoder().encode(a), eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] || 0) ^ (eb[i] || 0);
+  return diff === 0;
+}
+function isAdmin(request, env) {
+  const auth = request.headers.get("authorization") || "";
+  if (!auth.startsWith("Basic ")) return false;
+  let dec = "";
+  try { dec = atob(auth.slice(6)); } catch { return false; }
+  const i = dec.indexOf(":");
+  return i > -1 && same(dec.slice(0, i), env.CRM_USUARIO || "admin") && same(dec.slice(i + 1), env.CRM_SENHA || "admin");
+}
+const unauthorized = () => new Response("Acesso restrito ao CRM", {
+  status: 401,
+  headers: { "www-authenticate": 'Basic realm="CRM Empreendimentos", charset="UTF-8"', "content-type": "text/plain; charset=utf-8" }
+});
+
+/* ---------- Empreendimentos ---------- */
+async function getEmp(db, slug) {
+  return db.prepare("SELECT * FROM empreendimentos WHERE slug = ?").bind(slug).first();
+}
+// empreendimento desconhecido vindo de uma landing nova é criado na hora
+async function ensureEmp(db, slug, nome) {
+  let emp = await getEmp(db, slug);
+  if (!emp) {
+    await db.prepare("INSERT OR IGNORE INTO empreendimentos (slug, nome, cor) VALUES (?, ?, ?)").bind(slug, clean(nome, 80) || slug, "#94a3b8").run();
+    emp = await getEmp(db, slug);
+  }
+  return emp;
+}
+async function listEmps(env) {
+  const { results } = await env.DB.prepare("SELECT * FROM empreendimentos ORDER BY ordem, nome").all();
+  return json({ ok: true, empreendimentos: results });
+}
+async function createEmp(request, env) {
+  const b = await readBody(request);
+  const nome = clean(b.nome, 80);
+  const slug = slugify(b.slug || b.nome);
+  if (!nome || slug.length < 2) return json({ ok: false, error: "Informe nome e código do empreendimento." }, 400);
+  if (await getEmp(env.DB, slug)) return json({ ok: false, error: "Já existe um empreendimento com esse código." }, 409);
+  await env.DB.prepare("INSERT INTO empreendimentos (slug, nome, cor, meta_pixel_id, site_url) VALUES (?, ?, ?, ?, ?)")
+    .bind(slug, nome, clean(b.cor, 9) || "#94a3b8", clean(b.meta_pixel_id, 30), clean(b.site_url, 200)).run();
+  return json({ ok: true, slug }, 201);
+}
+async function updateEmp(slug, request, env) {
+  if (!(await getEmp(env.DB, slug))) return json({ ok: false, error: "Empreendimento não encontrado." }, 404);
+  const b = await readBody(request);
+  const sets = [], vals = [];
+  for (const k of ["nome", "cor", "meta_pixel_id", "site_url"]) {
+    if (k in b) { sets.push(`${k} = ?`); vals.push(k === "nome" ? (clean(b[k], 80) || slug) : clean(b[k], 200)); }
+  }
+  if ("ativo" in b) { sets.push("ativo = ?"); vals.push(b.ativo && b.ativo !== "0" ? 1 : 0); }
+  if (!sets.length) return json({ ok: false, error: "Nada para atualizar." }, 400);
+  await env.DB.prepare(`UPDATE empreendimentos SET ${sets.join(", ")} WHERE slug = ?`).bind(...vals, slug).run();
+  return json({ ok: true });
+}
+
+/* ---------- Meta (pixel do empreendimento) ---------- */
+function metaEnvFor(env, emp) {
+  return emp && emp.meta_pixel_id ? { ...env, META_PIXEL_ID: emp.meta_pixel_id } : { ...env, META_PIXEL_ID: "" };
+}
+function metaInBackground(env, ctx, leadId, fn) {
+  ctx.waitUntil((async () => {
+    try {
+      const lead = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(leadId).first();
+      if (!lead) return;
+      const emp = await getEmp(env.DB, lead.empreendimento);
+      const menv = metaEnvFor(env, emp);
+      if (!metaEnabled(menv)) return;
+      const r = await fn(menv, lead);
+      const nomes = (r.names || []).join(" + ");
+      await logActivity(env.DB, leadId, "meta", r.ok ? `Meta Ads: ${nomes} enviado` : `Meta Ads: falha ao enviar ${nomes} (${r.error})`);
+    } catch (err) {
+      console.error("meta", err);
+    }
+  })());
+}
+function notify(env, ctx, data) {
+  if (!env.LEAD_WEBHOOK_URL) return;
+  ctx.waitUntil(fetch(env.LEAD_WEBHOOK_URL, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data)
+  }).catch(() => {}));
+}
+
+/* ---------- Leads ---------- */
+async function logActivity(db, leadId, tipo, texto) {
+  await db.prepare("INSERT INTO atividades (lead_id, tipo, texto) VALUES (?, ?, ?)").bind(leadId, tipo, texto).run();
+}
+
+async function getLead(db, id) {
+  const lead = await db.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
+  if (!lead) return null;
+  const { results } = await db.prepare("SELECT * FROM atividades WHERE lead_id = ? ORDER BY created_at DESC, id DESC").bind(id).all();
+  const { results: outros } = await db.prepare(
+    "SELECT id, empreendimento, stage FROM leads WHERE telefone_digitos = ? AND id <> ? ORDER BY id"
+  ).bind(lead.telefone_digitos, id).all();
+  return { ...lead, atividades: results, outros };
+}
+
+async function createLead(request, env, admin, ctx) {
+  const b = await readBody(request);
+  if (clean(b.website)) return json({ ok: true }, 200, CORS); // honeypot
+  const nome = clean(b.nome, 120);
+  const telefone = clean(b.telefone, 40);
+  const digits = digitsOf(telefone);
+  if (!nome || nome.length < 2 || digits.length < 10) return json({ ok: false, error: "Informe nome e telefone válidos." }, 400, CORS);
+  const email = clean(b.email, 160);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return json({ ok: false, error: "E-mail inválido." }, 400, CORS);
+  const empSlug = slugify(b.empreendimento);
+  if (!empSlug) return json({ ok: false, error: "Informe o empreendimento." }, 400, CORS);
+  const emp = await ensureEmp(env.DB, empSlug, b.empreendimento_nome);
+
+  const manual = admin && (b.manual === true || b.manual === "1" || b.manual === "true");
+  const origem = clean(b.origem, 160) || (manual ? "Cadastro manual" : "site");
+  const cta = clean(b.cta, 120);
+  const interesse = clean(b.interesse, 80);
+  const via = manual ? `cadastro manual (${origem})` : `site · ${origem}`;
+  // dados do navegador: quando a landing encaminha pelo próprio servidor, vêm no corpo
+  const fbp = manual ? null : clean(b.fbp, 200);
+  const fbc = manual ? null : clean(b.fbc, 300);
+  const clientIp = manual ? null : clean(b.client_ip || request.headers.get("cf-connecting-ip"), 64);
+  const userAgent = manual ? null : clean(b.client_user_agent || request.headers.get("user-agent"), 300);
+  const eventId = clean(b.event_id, 80);
+  const sourceUrl = clean(b.pagina, 400);
+
+  const dup = await env.DB.prepare("SELECT id FROM leads WHERE empreendimento = ? AND telefone_digitos = ? ORDER BY id DESC LIMIT 1").bind(empSlug, digits).first();
+  if (dup) {
+    await env.DB.prepare(`UPDATE leads SET nome = COALESCE(?, nome), email = COALESCE(?, email), interesse = COALESCE(?, interesse),
+        objetivo = COALESCE(?, objetivo), fbp = COALESCE(?, fbp), fbc = COALESCE(?, fbc), client_ip = COALESCE(?, client_ip),
+        user_agent = COALESCE(?, user_agent), updated_at = ? WHERE id = ?`)
+      .bind(manual ? null : nome, email, interesse, clean(b.objetivo, 40), fbp, fbc, clientIp, userAgent, now(), dup.id).run();
+    await logActivity(env.DB, dup.id, "sistema", `Novo contato pelo ${via}${interesse ? ` (${interesse})` : ""}`);
+    notify(env, ctx, { id: dup.id, duplicado: true, empreendimento: emp.nome, nome, telefone, email, interesse, origem });
+    metaInBackground(env, ctx, dup.id, (menv, lead) => metaLead(menv, lead, { eventId, novo: false, manual, sourceUrl }));
+    return json({ ok: true, id: dup.id, duplicado: true }, 200, CORS);
+  }
+
+  const cf = request.cf || {};
+  const row = {
+    empreendimento: empSlug,
+    nome, telefone, telefone_digitos: digits, email, interesse,
+    objetivo: clean(b.objetivo, 40),
+    stage: admin && STAGES.includes(b.stage) ? b.stage : "novo",
+    origem, cta,
+    observacoes: admin ? clean(b.observacoes, 4000) : null,
+    unidade: manual ? clean(b.unidade, 120) : null,
+    proxima_acao: manual ? clean(b.proxima_acao, 300) : null,
+    visita_em: manual ? clean(b.visita_em, 40) : null,
+    referrer: manual ? null : clean(b.referrer, 300),
+    pagina: manual ? null : sourceUrl,
+    cidade: manual ? null : clean(b.cidade, 120) || [cf.city, cf.region].filter(Boolean).join(" / ") || null,
+    user_agent: userAgent, fbp, fbc, client_ip: clientIp
+  };
+  UTM.forEach((k) => (row[k] = clean(b[k], 160)));
+  const cols = Object.keys(row);
+  const r = await env.DB.prepare(`INSERT INTO leads (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`)
+    .bind(...cols.map((c) => row[c])).run();
+  const id = r.meta.last_row_id;
+  await logActivity(env.DB, id, "sistema", manual ? `Lead cadastrado manualmente · origem: ${origem}` : `Lead recebido pelo ${via}`);
+  notify(env, ctx, { id, duplicado: false, empreendimento: emp.nome, nome, telefone, email, interesse, objetivo: row.objetivo, origem });
+  metaInBackground(env, ctx, id, (menv, lead) => metaLead(menv, lead, { eventId, novo: true, manual, sourceUrl }));
+  return json({ ok: true, id }, 201, CORS);
+}
+
+// Conversões off-line para o Google Ads (gclid + etapas), horário de Brasília
+function horaBrasilia(iso) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+  }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+}
+async function googleOfflineCsv(env, emp) {
+  const where = emp ? "AND empreendimento = ?" : "";
+  const stmt = env.DB.prepare(`SELECT id, gclid, created_at, valor FROM leads WHERE gclid IS NOT NULL AND gclid <> '' ${where} ORDER BY id`);
+  const { results: leads } = await (emp ? stmt.bind(emp) : stmt).all();
+  const labelToStage = Object.fromEntries(Object.entries(STAGE_LABEL).map(([k, v]) => [v, k]));
+  const rows = [];
+  for (const l of leads) {
+    rows.push([l.gclid, STAGE_EVENT.novo, horaBrasilia(l.created_at), "", ""]);
+    const { results: ativ } = await env.DB.prepare("SELECT texto, created_at FROM atividades WHERE lead_id = ? AND tipo = 'etapa' ORDER BY id").bind(l.id).all();
+    for (const a of ativ) {
+      const st = labelToStage[String(a.texto).split("→").pop().trim()];
+      if (!st || st === "novo") continue;
+      const comValor = (st === "proposta" || st === "venda") && l.valor;
+      rows.push([l.gclid, STAGE_EVENT[st], horaBrasilia(a.created_at), comValor ? String(l.valor) : "", comValor ? "BRL" : ""]);
+    }
+  }
+  const csv = ["Parameters:TimeZone=America/Sao_Paulo", "Google Click ID,Conversion Name,Conversion Time,Conversion Value,Conversion Currency",
+    ...rows.map((r) => r.join(","))].join("\r\n");
+  return new Response(csv, {
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": `attachment; filename="google-ads-conversoes-offline${emp ? "-" + emp : ""}-${now().slice(0, 10)}.csv"`,
+      "cache-control": "no-store"
+    }
+  });
+}
+
+async function listLeads(url, env) {
+  const emp = slugify(url.searchParams.get("emp") || "");
+  if (url.searchParams.get("formato") === "google") return googleOfflineCsv(env, emp);
+  const where = emp ? "WHERE l.empreendimento = ?" : "";
+  const stmt = env.DB.prepare(
+    `SELECT l.*, (SELECT texto FROM atividades a WHERE a.lead_id = l.id AND a.tipo NOT IN ('sistema','etapa','meta') ORDER BY a.id DESC LIMIT 1) AS ultima_nota,
+            (SELECT COUNT(*) FROM atividades a WHERE a.lead_id = l.id AND a.tipo = 'sistema') AS contatos,
+            (SELECT COUNT(*) FROM leads o WHERE o.telefone_digitos = l.telefone_digitos AND o.id <> l.id) AS outros
+     FROM leads l ${where} ORDER BY l.updated_at DESC LIMIT 5000`
+  );
+  const { results } = await (emp ? stmt.bind(emp) : stmt).all();
+  if (url.searchParams.get("formato") === "csv") {
+    const { results: emps } = await env.DB.prepare("SELECT slug, nome FROM empreendimentos").all();
+    const nomeEmp = Object.fromEntries(emps.map((e) => [e.slug, e.nome]));
+    const cols = ["id", "empreendimento", "created_at", "updated_at", "nome", "telefone", "email", "interesse", "objetivo", "stage", "origem", "cta", "unidade", "valor", "visita_em", "proxima_acao", "motivo_perda", "observacoes", "ultima_nota", "cidade", ...UTM, "pagina"];
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const val = (r, c) => (c === "stage" ? STAGE_LABEL[r[c]] || r[c] : c === "empreendimento" ? nomeEmp[r[c]] || r[c] : r[c]);
+    const csv = "﻿" + [cols.join(";"), ...results.map((r) => cols.map((c) => esc(val(r, c))).join(";"))].join("\r\n");
+    return new Response(csv, {
+      headers: {
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": `attachment; filename="leads${emp ? "-" + emp : ""}-${now().slice(0, 10)}.csv"`,
+        "cache-control": "no-store"
+      }
+    });
+  }
+  return json({ ok: true, stages: STAGES.map((s) => ({ id: s, label: STAGE_LABEL[s] })), leads: results });
+}
+
+async function updateLead(id, request, env, ctx) {
+  const current = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
+  if (!current) return json({ ok: false, error: "Lead não encontrado." }, 404);
+  const b = await readBody(request);
+  const sets = [], vals = [];
+  for (const k of EDITABLE) {
+    if (!(k in b)) continue;
+    let v;
+    if (k === "valor") {
+      v = b[k] === "" || b[k] == null ? null : Number(String(b[k]).replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", "."));
+      if (Number.isNaN(v)) v = null;
+    } else v = clean(b[k], k === "observacoes" ? 4000 : 300);
+    if ((k === "nome" || k === "telefone") && !v) continue;
+    sets.push(`${k} = ?`); vals.push(v);
+    if (k === "telefone") { sets.push("telefone_digitos = ?"); vals.push(digitsOf(v)); }
+  }
+  if ("empreendimento" in b) {
+    const novoEmp = slugify(b.empreendimento);
+    if (novoEmp && novoEmp !== current.empreendimento) {
+      if (!(await getEmp(env.DB, novoEmp))) return json({ ok: false, error: "Empreendimento não encontrado." }, 400);
+      sets.push("empreendimento = ?"); vals.push(novoEmp);
+      await logActivity(env.DB, id, "sistema", `Empreendimento alterado: ${current.empreendimento} → ${novoEmp}`);
+    }
+  }
+  const mudouEtapa = b.stage && STAGES.includes(b.stage) && b.stage !== current.stage;
+  if (mudouEtapa) {
+    sets.push("stage = ?"); vals.push(b.stage);
+    await logActivity(env.DB, id, "etapa", `${STAGE_LABEL[current.stage] || current.stage} → ${STAGE_LABEL[b.stage]}`);
+  }
+  if (sets.length) {
+    sets.push("updated_at = ?"); vals.push(now());
+    await env.DB.prepare(`UPDATE leads SET ${sets.join(", ")} WHERE id = ?`).bind(...vals, id).run();
+  }
+  if (mudouEtapa) metaInBackground(env, ctx, id, (menv, lead) => metaStage(menv, lead));
+  return json({ ok: true, lead: await getLead(env.DB, id) });
+}
+
+async function addNote(id, request, env) {
+  const b = await readBody(request);
+  const texto = clean(b.texto, 4000);
+  if (!texto) return json({ ok: false, error: "Escreva a anotação." }, 400);
+  const exists = await env.DB.prepare("SELECT id FROM leads WHERE id = ?").bind(id).first();
+  if (!exists) return json({ ok: false, error: "Lead não encontrado." }, 404);
+  const tipo = TIPOS_ATIVIDADE.includes(b.tipo) ? b.tipo : "nota";
+  await logActivity(env.DB, id, tipo, texto);
+  await env.DB.prepare("UPDATE leads SET updated_at = ? WHERE id = ?").bind(now(), id).run();
+  return json({ ok: true, lead: await getLead(env.DB, id) }, 201);
+}
+
+/* ---------- Importação dos CRMs antigos (um banco por empreendimento) ----------
+ * Lê direto dos bancos D1 antigos (bindings OLD_*) e copia leads + histórico.
+ * Pode ser executada várias vezes: cada lead antigo é marcado em "legado" e não duplica. */
+const FONTES = [
+  { binding: "OLD_ONRESORT", slug: "on-resort", nome: "ON Resort Cidade Jardim" },
+  { binding: "OLD_SWELL", slug: "swell", nome: "Swell" },
+  { binding: "OLD_COUPE", slug: "coupe", nome: "Coupé" },
+  { binding: "OLD_AULATESTE2", slug: "aulateste2", nome: "aulateste2" }
+];
+const COLS_LEAD = ["created_at", "updated_at", "nome", "telefone", "telefone_digitos", "email", "interesse", "objetivo", "stage", "origem", "cta",
+  "unidade", "valor", "visita_em", "proxima_acao", "motivo_perda", "observacoes", ...UTM, "referrer", "pagina", "cidade", "user_agent", "fbp", "fbc", "client_ip"];
+async function migrar(env) {
+  const relatorio = [];
+  for (const f of FONTES) {
+    const db = env[f.binding];
+    if (!db) { relatorio.push({ empreendimento: f.nome, status: "banco antigo não ligado" }); continue; }
+    let leads = [];
+    try { ({ results: leads } = await db.prepare("SELECT * FROM leads ORDER BY id").all()); }
+    catch { relatorio.push({ empreendimento: f.nome, status: "sem tabela de leads" }); continue; }
+    await ensureEmp(env.DB, f.slug, f.nome);
+    let novos = 0, ja = 0;
+    for (const l of leads) {
+      const legado = `${f.slug}:${l.id}`;
+      if (await env.DB.prepare("SELECT id FROM leads WHERE legado = ?").bind(legado).first()) { ja++; continue; }
+      const row = { empreendimento: f.slug, legado };
+      for (const c of COLS_LEAD) if (l[c] !== undefined) row[c] = l[c];
+      if (!row.telefone_digitos) row.telefone_digitos = digitsOf(l.telefone);
+      if (!STAGES.includes(row.stage)) row.stage = "novo";
+      const cols = Object.keys(row);
+      const r = await env.DB.prepare(`INSERT INTO leads (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`)
+        .bind(...cols.map((c) => row[c] ?? null)).run();
+      const novoId = r.meta.last_row_id;
+      let ativ = [];
+      try { ({ results: ativ } = await db.prepare("SELECT * FROM atividades WHERE lead_id = ? ORDER BY id").bind(l.id).all()); } catch {}
+      const stmts = ativ.map((a) => env.DB.prepare("INSERT INTO atividades (lead_id, created_at, tipo, texto) VALUES (?, ?, ?, ?)")
+        .bind(novoId, a.created_at || now(), a.tipo || "nota", a.texto || ""));
+      stmts.push(env.DB.prepare("INSERT INTO atividades (lead_id, tipo, texto) VALUES (?, 'sistema', ?)").bind(novoId, `Importado do CRM antigo (${f.nome}, lead #${l.id})`));
+      await env.DB.batch(stmts);
+      novos++;
+    }
+    relatorio.push({ empreendimento: f.nome, total: leads.length, importados: novos, ja_existiam: ja });
+  }
+  return json({ ok: true, relatorio });
+}
+
+async function handleApi(request, env, url, ctx) {
+  if (!env.DB) return json({ ok: false, error: "Banco de dados não configurado (binding DB)." }, 500);
+  await ensureSchema(env.DB);
+  const parts = url.pathname.replace(/\/+$/, "").split("/").slice(2);
+  const m = request.method;
+  const admin = isAdmin(request, env);
+
+  if (parts[0] === "health") return json({ ok: true });
+  if (parts[0] === "leads" && parts.length === 1 && m === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  if (parts[0] === "leads" && parts.length === 1 && m === "POST") return createLead(request, env, admin, ctx); // público
+  if (!admin) return unauthorized();
+
+  if (parts[0] === "migrar" && m === "POST") return migrar(env);
+  if (parts[0] === "empreendimentos") {
+    if (parts.length === 1 && m === "GET") return listEmps(env);
+    if (parts.length === 1 && m === "POST") return createEmp(request, env);
+    if (parts.length === 2 && m === "PATCH") return updateEmp(slugify(decodeURIComponent(parts[1])), request, env);
+    return json({ ok: false, error: "Método não permitido." }, 405);
+  }
+  if (parts[0] !== "leads") return json({ ok: false, error: "Rota não encontrada." }, 404);
+  if (parts.length === 1 && m === "GET") return listLeads(url, env);
+
+  const id = Number(parts[1]);
+  if (!Number.isInteger(id) || id <= 0) return json({ ok: false, error: "ID inválido." }, 400);
+  if (parts.length === 2) {
+    if (m === "GET") {
+      const l = await getLead(env.DB, id);
+      return l ? json({ ok: true, lead: l }) : json({ ok: false, error: "Lead não encontrado." }, 404);
+    }
+    if (m === "PATCH") return updateLead(id, request, env, ctx);
+    if (m === "DELETE") {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM atividades WHERE lead_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM leads WHERE id = ?").bind(id)
+      ]);
+      return json({ ok: true });
+    }
+  }
+  if (parts.length === 3 && parts[2] === "notas" && m === "POST") return addNote(id, request, env);
+  return json({ ok: false, error: "Método não permitido." }, 405);
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/")) {
+      try {
+        return await handleApi(request, env, url, ctx);
+      } catch (err) {
+        console.error(err);
+        return json({ ok: false, error: "Erro interno." }, 500, CORS);
+      }
+    }
+    if (url.pathname === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n", { headers: { "content-type": "text/plain" } });
+    if (url.pathname === "/" || url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
+      if (!isAdmin(request, env)) return unauthorized();
+      return new Response(ADMIN_HTML, {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" }
+      });
+    }
+    return new Response("Não encontrado", { status: 404 });
+  }
+};

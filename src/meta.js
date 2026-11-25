@@ -18,6 +18,7 @@ export const STAGE_EVENT = {
   visitou: "CRM_Visitou",
   proposta: "CRM_FezProposta",
   venda: "CRM_VendaFechada",
+  sem_interesse: "CRM_SemInteresse",
   perdido: "CRM_Perdido"
 };
 
@@ -125,7 +126,7 @@ export async function sendStage(env, lead) {
     extra.value = Number(lead.valor);
     extra.currency = "BRL";
   }
-  if (lead.stage === "perdido" && lead.motivo_perda) extra.motivo_perda = lead.motivo_perda;
+  if ((lead.stage === "perdido" || lead.stage === "sem_interesse") && lead.motivo_perda) extra.motivo_perda = lead.motivo_perda;
   const ev = {
     event_name: name,
     event_time: t,

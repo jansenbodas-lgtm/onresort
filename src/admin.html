@@ -165,7 +165,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
 <script>
 (function(){
 "use strict";
-var STAGES=[{id:"novo",label:"Novo lead",c:"#d2601a"},{id:"tentando_contato",label:"Tentando contato",c:"#c08a00"},{id:"consegui_falar",label:"Consegui falar",c:"#2c7bb6"},{id:"visita_marcada",label:"Marcou visita",c:"#6b4fbb"},{id:"visitou",label:"Visitou",c:"#8e44ad"},{id:"proposta",label:"Fez proposta",c:"#1a9a95"},{id:"venda",label:"Venda fechada",c:"#1d7a3e"},{id:"perdido",label:"Perdido",c:"#8a8178"}];
+var STAGES=[{id:"novo",label:"Novo lead",c:"#d2601a"},{id:"tentando_contato",label:"Tentando contato",c:"#c08a00"},{id:"consegui_falar",label:"Consegui falar",c:"#2c7bb6"},{id:"visita_marcada",label:"Marcou visita",c:"#6b4fbb"},{id:"visitou",label:"Visitou",c:"#8e44ad"},{id:"proposta",label:"Fez proposta",c:"#1a9a95"},{id:"venda",label:"Venda fechada",c:"#1d7a3e"},{id:"sem_interesse",label:"Sem interesse",c:"#64748b"},{id:"perdido",label:"Perdido",c:"#8a8178"}];
 var SMAP={};STAGES.forEach(function(s){SMAP[s.id]=s});
 var INTERESSES=["Studio 32m²","Studio ou 1Q 39m²","2 quartos 60m²","Garden","Ainda não sei"];
 var TIPOS={nota:["📝","Nota"],ligacao:["📞","Ligação"],whatsapp:["💬","WhatsApp"],email:["✉️","E-mail"],visita:["🏠","Visita"],sistema:["⚙️","Sistema"],etapa:["➜","Etapa"],meta:["📣","Meta Ads"]};
@@ -236,7 +236,7 @@ $("#board").addEventListener("dragover",function(e){var col=e.target.closest(".c
 $("#board").addEventListener("drop",function(e){var col=e.target.closest(".col");if(!col||!dragId)return;e.preventDefault();col.classList.remove("over");
   var l=leads.find(function(x){return String(x.id)===String(dragId)});var st=col.dataset.stage;dragId=null;if(!l||l.stage===st)return;
   var old=l.stage;l.stage=st;render();
-  api("/api/leads/"+l.id,{method:"PATCH",body:{stage:st}}).then(function(d){Object.assign(l,d.lead);toast("Movido para "+SMAP[st].label);if(st==="perdido"||st==="visita_marcada"||st==="venda")openLead(l.id)}).catch(function(err){l.stage=old;render();toast(err.message)})});
+  api("/api/leads/"+l.id,{method:"PATCH",body:{stage:st}}).then(function(d){Object.assign(l,d.lead);toast("Movido para "+SMAP[st].label);if(st==="perdido"||st==="sem_interesse"||st==="visita_marcada"||st==="venda")openLead(l.id)}).catch(function(err){l.stage=old;render();toast(err.message)})});
 
 $("#board").addEventListener("click",function(e){var c=e.target.closest(".card");if(c)openLead(c.dataset.id)});
 $("#list").addEventListener("click",function(e){var r=e.target.closest("tr[data-id]");if(r)openLead(r.dataset.id)});
@@ -264,6 +264,7 @@ function drawer(){var l=current,s=SMAP[l.stage]||{};
      '<label class="f"><span>Visita agendada</span><input type="datetime-local" name="visita_em" value="'+toLocalInput(l.visita_em)+'"></label>'+
      '<label class="f full"><span>Próxima ação</span><input name="proxima_acao" value="'+esc(l.proxima_acao||"")+'" placeholder="Ex.: Enviar tabela até sexta"></label>'+
      (l.stage==="perdido"?'<label class="f full"><span>Motivo da perda</span><select name="motivo_perda">'+opt(l.motivo_perda,["Preço","Prazo de entrega","Comprou outro imóvel","Sem crédito/financiamento","Parou de responder","Só pesquisando","Outro"])+'</select></label>':'')+
+     (l.stage==="sem_interesse"?'<label class="f full"><span>Por que não tem interesse?</span><select name="motivo_perda">'+opt(l.motivo_perda,["Só queria informação","Procura outra região","Procura outro tipo de imóvel","Fora do orçamento","Não quer investir agora","Não lembra do cadastro","Contato errado/spam","Outro"])+'</select></label>':'')+
      '<label class="f full"><span>Observações</span><textarea name="observacoes">'+esc(l.observacoes||"")+'</textarea></label>'+
     '</form>'+
     (l.utm_source||l.cidade?'<div class="small">'+[l.utm_source&&("Campanha: "+[l.utm_source,l.utm_medium,l.utm_campaign].filter(Boolean).join(" / ")),l.cidade&&("Local: "+l.cidade)].filter(Boolean).map(esc).join(" · ")+'</div>':'')+

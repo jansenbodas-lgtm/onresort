@@ -6,7 +6,7 @@
 import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, sendPageView as metaPageView, metaEnabled, STAGE_EVENT } from "./meta.js";
 
-export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "proposta", "venda", "perdido"];
+export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "proposta", "venda", "sem_interesse", "perdido"];
 export const STAGE_LABEL = {
   novo: "Novo lead",
   tentando_contato: "Tentando contato",
@@ -15,6 +15,7 @@ export const STAGE_LABEL = {
   visitou: "Visitou",
   proposta: "Fez proposta",
   venda: "Venda fechada",
+  sem_interesse: "Sem interesse",
   perdido: "Perdido"
 };
 const EDITABLE = ["nome", "telefone", "email", "interesse", "objetivo", "origem", "cta", "unidade", "valor", "visita_em", "proxima_acao", "motivo_perda", "observacoes"];

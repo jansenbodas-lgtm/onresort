@@ -33,7 +33,7 @@ O site roda como Cloudflare Worker com arquivos estáticos (`wrangler.jsonc` + `
 Todo lead (formulários e popup do WhatsApp) é gravado no CRM, mesmo que a pessoa não conclua a conversa no WhatsApp.
 
 - **Painel:** `https://onresort.lancamentobarra.com.br/admin` · login padrão **admin / admin**.
-- **Pipeline:** Novo lead → Tentando contato → Consegui falar → Marcou visita → Visitou → Fez proposta → Venda fechada / Perdido. Arraste os cards entre as etapas.
+- **Pipeline:** Novo lead → Tentando contato → Consegui falar → Marcou visita → Visitou → Fez proposta → Venda fechada / Sem interesse / Perdido. Arraste os cards entre as etapas.
 - **Ficha do lead:** dados, unidade, valor, visita agendada, próxima ação, motivo de perda, observações, histórico (ligação, WhatsApp, e-mail, visita, nota) e atalhos de WhatsApp/ligar/e-mail.
 - **Lista e CSV:** visão em tabela, busca, filtros e exportação.
 - **Banco:** Cloudflare D1 `onresort-crm` (binding `DB`, já declarado no `wrangler.jsonc`). Estrutura em `migrations/0001_leads.sql`; o Worker cria as tabelas se faltarem.
@@ -43,7 +43,7 @@ Todo lead (formulários e popup do WhatsApp) é gravado no CRM, mesmo que a pess
 - **Pixel** `650460263189144` no site: PageView em toda visita e **Lead** a cada envio de formulário/popup.
 - **API de Conversões** (servidor, `src/meta.js`):
   - **Lead** (evento padrão) em todo lead, do site e cadastrado manualmente. Leads do site usam o mesmo `event_id` do Pixel, então a Meta deduplica.
-  - **Eventos personalizados por etapa** do CRM: `CRM_NovoLead`, `CRM_TentandoContato`, `CRM_ConseguiFalar`, `CRM_MarcouVisita`, `CRM_Visitou`, `CRM_FezProposta`, `CRM_VendaFechada` e `CRM_Perdido`. Proposta e venda levam `value` e `currency` (BRL) quando o valor está preenchido.
+  - **Eventos personalizados por etapa** do CRM: `CRM_NovoLead`, `CRM_TentandoContato`, `CRM_ConseguiFalar`, `CRM_MarcouVisita`, `CRM_Visitou`, `CRM_FezProposta`, `CRM_VendaFechada`, `CRM_SemInteresse` e `CRM_Perdido`. Proposta e venda levam `value` e `currency` (BRL) quando o valor está preenchido.
   - Dados do cliente (e-mail, telefone, nome) vão com hash SHA-256, além de `fbp`, `fbc`, IP e navegador quando o lead veio do site.
   - Cada envio fica registrado no histórico do lead no CRM (📣 Meta Ads).
 - **Configuração obrigatória:** Secret `META_CAPI_TOKEN` com o token da API de Conversões. Sem ele, só o Pixel do navegador funciona.

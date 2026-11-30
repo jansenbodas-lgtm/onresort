@@ -28,7 +28,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_leads_stage ON leads(stage)`,
   `CREATE INDEX IF NOT EXISTS idx_leads_updated ON leads(updated_at)`,
   `CREATE TABLE IF NOT EXISTS atividades (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), tipo TEXT NOT NULL DEFAULT 'nota', texto TEXT NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS idx_ativ_lead ON atividades(lead_id)`
+  `CREATE INDEX IF NOT EXISTS idx_ativ_lead ON atividades(lead_id)`,
+  `CREATE TABLE IF NOT EXISTS negociacoes (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), unidade TEXT, tipologia TEXT, valor_tabela REAL, valor_proposta REAL, entrada REAL, condicao TEXT, validade TEXT, status TEXT NOT NULL DEFAULT 'em_analise', observacoes TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_neg_lead ON negociacoes(lead_id)`
 ];
 let schemaOk = false;
 async function ensureSchema(db) {
@@ -87,7 +89,8 @@ async function getLead(db, id) {
   const lead = await db.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
   if (!lead) return null;
   const { results } = await db.prepare("SELECT * FROM atividades WHERE lead_id = ? ORDER BY created_at DESC, id DESC").bind(id).all();
-  return { ...lead, atividades: results };
+  const neg = await db.prepare("SELECT * FROM negociacoes WHERE lead_id = ? ORDER BY id DESC").bind(id).all();
+  return { ...lead, atividades: results, negociacoes: neg.results };
 }
 
 async function createLead(request, env, admin, ctx) {
@@ -314,13 +317,126 @@ async function crmOnline(env) {
   } catch { return false; }
 }
 
+/* ---------- Negociação (propostas por lead) ---------- */
+export const NEG_STATUS = ["em_analise", "contraproposta", "aceita", "recusada", "expirada"];
+export const NEG_LABEL = { em_analise: "Em análise", contraproposta: "Contraproposta", aceita: "Aceita", recusada: "Recusada", expirada: "Expirada" };
+const NEG_FIELDS = ["unidade", "tipologia", "valor_tabela", "valor_proposta", "entrada", "condicao", "validade", "status", "observacoes"];
+const MONEY = ["valor_tabela", "valor_proposta", "entrada"];
+function money(v) {
+  if (v === "" || v == null) return null;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  const n = Number(String(v).replace(/[^\d,.-]/g, "").replace(/\./g, "").replace(",", "."));
+  return Number.isNaN(n) ? null : n;
+}
+const brl = (v) => (v == null ? "—" : "R$ " + Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 0 }));
+function negValues(b) {
+  const row = {};
+  for (const k of NEG_FIELDS) {
+    if (!(k in b)) continue;
+    if (MONEY.includes(k)) row[k] = money(b[k]);
+    else if (k === "status") row[k] = NEG_STATUS.includes(b[k]) ? b[k] : "em_analise";
+    else row[k] = clean(b[k], k === "condicao" || k === "observacoes" ? 4000 : 160);
+  }
+  return row;
+}
+function negResumo(n) {
+  const desc = n.valor_tabela && n.valor_proposta ? Math.round((1 - n.valor_proposta / n.valor_tabela) * 1000) / 10 : null;
+  return [n.unidade && `unidade ${n.unidade}`, n.tipologia, `proposta ${brl(n.valor_proposta)}`,
+    n.valor_tabela ? `tabela ${brl(n.valor_tabela)}` : null, desc != null ? `desconto ${desc.toLocaleString("pt-BR")}%` : null]
+    .filter(Boolean).join(" · ");
+}
+const ANTES_PROPOSTA = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou"];
+
+// muda a etapa do lead (com histórico e evento para a Meta), usado pela negociação
+async function setStage(env, ctx, lead, stage, extra = {}) {
+  const sets = ["stage = ?", "updated_at = ?"], vals = [stage, now()];
+  for (const [k, v] of Object.entries(extra)) { sets.push(`${k} = ?`); vals.push(v); }
+  await env.DB.prepare(`UPDATE leads SET ${sets.join(", ")} WHERE id = ?`).bind(...vals, lead.id).run();
+  if (stage !== lead.stage) {
+    await logActivity(env.DB, lead.id, "etapa", `${STAGE_LABEL[lead.stage] || lead.stage} → ${STAGE_LABEL[stage]}`);
+    metaInBackground(env, ctx, lead.id, (l) => metaStage(env, l));
+  }
+}
+
+async function listNegociacoes(env) {
+  const { results } = await env.DB.prepare(
+    `SELECT n.*, l.nome, l.telefone, l.email, l.stage, l.interesse FROM negociacoes n JOIN leads l ON l.id = n.lead_id
+     ORDER BY n.updated_at DESC LIMIT 3000`).all();
+  return json({ ok: true, status: NEG_STATUS.map((s) => ({ id: s, label: NEG_LABEL[s] })), negociacoes: results });
+}
+
+async function createNegociacao(leadId, request, env, ctx) {
+  const lead = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(leadId).first();
+  if (!lead) return json({ ok: false, error: "Lead não encontrado." }, 404);
+  const b = await readBody(request);
+  const row = negValues(b);
+  if (row.valor_proposta == null) return json({ ok: false, error: "Informe o valor proposto." }, 400);
+  row.status = row.status || "em_analise";
+  row.lead_id = leadId;
+  const cols = Object.keys(row);
+  const r = await env.DB.prepare(`INSERT INTO negociacoes (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`)
+    .bind(...cols.map((c) => row[c])).run();
+  await logActivity(env.DB, leadId, "negociacao", `Proposta registrada (${NEG_LABEL[row.status]}): ${negResumo(row)}` + (row.condicao ? `\nCondição: ${row.condicao}` : ""));
+  // a proposta leva o lead para "Fez proposta" e atualiza valor/unidade do lead
+  const extra = { valor: row.valor_proposta };
+  if (row.unidade) extra.unidade = row.unidade;
+  if (ANTES_PROPOSTA.includes(lead.stage)) await setStage(env, ctx, lead, "proposta", extra);
+  else await env.DB.prepare("UPDATE leads SET valor = ?, unidade = COALESCE(?, unidade), updated_at = ? WHERE id = ?")
+    .bind(row.valor_proposta, row.unidade || null, now(), leadId).run();
+  return json({ ok: true, id: r.meta.last_row_id, lead: await getLead(env.DB, leadId) }, 201);
+}
+
+async function updateNegociacao(id, request, env, ctx) {
+  const cur = await env.DB.prepare("SELECT * FROM negociacoes WHERE id = ?").bind(id).first();
+  if (!cur) return json({ ok: false, error: "Negociação não encontrada." }, 404);
+  const b = await readBody(request);
+  const row = negValues(b);
+  if ("valor_proposta" in row && row.valor_proposta == null) return json({ ok: false, error: "Informe o valor proposto." }, 400);
+  const keys = Object.keys(row);
+  if (keys.length) {
+    await env.DB.prepare(`UPDATE negociacoes SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`)
+      .bind(...keys.map((k) => row[k]), now(), id).run();
+  }
+  const neg = await env.DB.prepare("SELECT * FROM negociacoes WHERE id = ?").bind(id).first();
+  const lead = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(neg.lead_id).first();
+  const mudouStatus = row.status && row.status !== cur.status;
+  const mudouValor = "valor_proposta" in row && row.valor_proposta !== cur.valor_proposta;
+  if (mudouStatus) await logActivity(env.DB, neg.lead_id, "negociacao", `Proposta: ${NEG_LABEL[cur.status]} → ${NEG_LABEL[neg.status]} · ${negResumo(neg)}`);
+  else if (mudouValor) await logActivity(env.DB, neg.lead_id, "negociacao", `Proposta atualizada: ${negResumo(neg)}`);
+  if (mudouValor && neg.status !== "recusada" && neg.status !== "expirada")
+    await env.DB.prepare("UPDATE leads SET valor = ?, updated_at = ? WHERE id = ?").bind(neg.valor_proposta, now(), lead.id).run();
+  // proposta aceita + confirmação no CRM => venda fechada com o valor da proposta
+  if (mudouStatus && neg.status === "aceita" && (b.fechar_venda === true || b.fechar_venda === "true")) {
+    const extra = { valor: neg.valor_proposta };
+    if (neg.unidade) extra.unidade = neg.unidade;
+    await setStage(env, ctx, lead, "venda", extra);
+  }
+  return json({ ok: true, negociacao: neg, lead: await getLead(env.DB, lead.id) });
+}
+
+async function handleNegociacoes(parts, m, request, env, ctx) {
+  if (parts.length === 1 && m === "GET") return listNegociacoes(env);
+  const id = Number(parts[1]);
+  if (!Number.isInteger(id) || id <= 0) return json({ ok: false, error: "ID inválido." }, 400);
+  if (parts.length === 2 && m === "PATCH") return updateNegociacao(id, request, env, ctx);
+  if (parts.length === 2 && m === "DELETE") {
+    const n = await env.DB.prepare("SELECT * FROM negociacoes WHERE id = ?").bind(id).first();
+    if (!n) return json({ ok: false, error: "Negociação não encontrada." }, 404);
+    await env.DB.prepare("DELETE FROM negociacoes WHERE id = ?").bind(id).run();
+    await logActivity(env.DB, n.lead_id, "negociacao", `Proposta excluída: ${negResumo(n)}`);
+    return json({ ok: true, lead: await getLead(env.DB, n.lead_id) });
+  }
+  return json({ ok: false, error: "Método não permitido." }, 405);
+}
+
 async function handleApi(request, env, url, ctx) {
   if (!env.DB) return json({ ok: false, error: "Banco de dados não configurado (binding DB)." }, 500);
   await ensureSchema(env.DB);
   const parts = url.pathname.replace(/\/+$/, "").split("/").slice(2);
   const m = request.method;
-  if (parts[0] !== "leads") return json({ ok: false, error: "Rota não encontrada." }, 404);
+  if (parts[0] !== "leads" && parts[0] !== "negociacoes") return json({ ok: false, error: "Rota não encontrada." }, 404);
   const admin = isAdmin(request, env);
+  if (parts[0] === "negociacoes") return admin ? handleNegociacoes(parts, m, request, env, ctx) : unauthorized();
 
   if (parts.length === 1 && m === "POST") {
     // leads do site vão para o CRM unificado; se ele estiver fora do ar, ficam aqui como reserva
@@ -344,12 +460,14 @@ async function handleApi(request, env, url, ctx) {
     if (m === "DELETE") {
       await env.DB.batch([
         env.DB.prepare("DELETE FROM atividades WHERE lead_id = ?").bind(id),
+        env.DB.prepare("DELETE FROM negociacoes WHERE lead_id = ?").bind(id),
         env.DB.prepare("DELETE FROM leads WHERE id = ?").bind(id)
       ]);
       return json({ ok: true });
     }
   }
   if (parts.length === 3 && parts[2] === "notas" && m === "POST") return addNote(id, request, env);
+  if (parts.length === 3 && parts[2] === "negociacoes" && m === "POST") return createNegociacao(id, request, env, ctx);
   return json({ ok: false, error: "Método não permitido." }, 405);
 }
 

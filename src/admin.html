@@ -147,7 +147,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
 </header>
 
 <div class="toolbar">
-  <div class="seg" role="tablist"><button class="on" data-view="board">Pipeline</button><button data-view="list">Lista</button><button data-view="neg">Negociação</button></div>
+  <div class="seg" role="tablist"><button class="on" data-view="board">Pipeline</button><button data-view="list">Lista</button><button data-view="neg">Propostas</button></div>
   <input type="search" id="q" placeholder="Buscar nome, telefone, e-mail ou nota">
   <select id="fInt"><option value="">Todas as tipologias</option></select>
   <select id="fOrig"><option value="">Todas as origens</option></select>
@@ -203,7 +203,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
 <script>
 (function(){
 "use strict";
-var STAGES=[{id:"novo",label:"Novo lead",c:"#d2601a"},{id:"tentando_contato",label:"Tentando contato",c:"#c08a00"},{id:"consegui_falar",label:"Consegui falar",c:"#2c7bb6"},{id:"visita_marcada",label:"Marcou visita",c:"#6b4fbb"},{id:"visitou",label:"Visitou",c:"#8e44ad"},{id:"proposta",label:"Fez proposta",c:"#1a9a95"},{id:"venda",label:"Venda fechada",c:"#1d7a3e"},{id:"sem_interesse",label:"Sem interesse",c:"#64748b"},{id:"perdido",label:"Perdido",c:"#8a8178"}];
+var STAGES=[{id:"novo",label:"Novo lead",c:"#d2601a"},{id:"tentando_contato",label:"Tentando contato",c:"#c08a00"},{id:"consegui_falar",label:"Consegui falar",c:"#2c7bb6"},{id:"visita_marcada",label:"Marcou visita",c:"#6b4fbb"},{id:"visitou",label:"Visitou",c:"#8e44ad"},{id:"negociacao",label:"Negociação",c:"#d35400"},{id:"proposta",label:"Fez proposta",c:"#1a9a95"},{id:"venda",label:"Venda fechada",c:"#1d7a3e"},{id:"sem_interesse",label:"Sem interesse",c:"#64748b"},{id:"perdido",label:"Perdido",c:"#8a8178"}];
 var SMAP={};STAGES.forEach(function(s){SMAP[s.id]=s});
 var INTERESSES=["Studio 32m²","Studio ou 1Q 39m²","2 quartos 60m²","Garden","Ainda não sei"];
 var TIPOS={nota:["📝","Nota"],ligacao:["📞","Ligação"],whatsapp:["💬","WhatsApp"],email:["✉️","E-mail"],visita:["🏠","Visita"],sistema:["⚙️","Sistema"],etapa:["➜","Etapa"],meta:["📣","Meta Ads"],negociacao:["🤝","Negociação"]};
@@ -307,7 +307,7 @@ function drawer(){var l=current,s=SMAP[l.stage]||{};
      '<label class="f full"><span>Observações</span><textarea name="observacoes">'+esc(l.observacoes||"")+'</textarea></label>'+
     '</form>'+
     (l.utm_source||l.cidade?'<div class="small">'+[l.utm_source&&("Campanha: "+[l.utm_source,l.utm_medium,l.utm_campaign].filter(Boolean).join(" / ")),l.cidade&&("Local: "+l.cidade)].filter(Boolean).map(esc).join(" · ")+'</div>':'')+
-    '<div class="sec">Negociação</div>'+
+    '<div class="sec">Propostas</div>'+
     '<div class="neg-list">'+((l.negociacoes||[]).map(negItem).join("")||'<div class="small">Nenhuma proposta registrada.</div>')+'</div>'+
     '<div class="neg-new"><button class="btn btn-l" id="negAdd">🤝 Registrar proposta</button></div>'+
     '<div class="sec">Registrar atividade</div>'+

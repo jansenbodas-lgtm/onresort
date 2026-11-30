@@ -16,6 +16,7 @@ export const STAGE_EVENT = {
   consegui_falar: "CRM_ConseguiFalar",
   visita_marcada: "CRM_MarcouVisita",
   visitou: "CRM_Visitou",
+  negociacao: "CRM_Negociacao",
   proposta: "CRM_FezProposta",
   venda: "CRM_VendaFechada",
   sem_interesse: "CRM_SemInteresse",

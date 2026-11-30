@@ -6,13 +6,14 @@
 import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, sendPageView as metaPageView, metaEnabled, STAGE_EVENT } from "./meta.js";
 
-export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "proposta", "venda", "sem_interesse", "perdido"];
+export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "negociacao", "proposta", "venda", "sem_interesse", "perdido"];
 export const STAGE_LABEL = {
   novo: "Novo lead",
   tentando_contato: "Tentando contato",
   consegui_falar: "Consegui falar",
   visita_marcada: "Marcou visita",
   visitou: "Visitou",
+  negociacao: "Negociação",
   proposta: "Fez proposta",
   venda: "Venda fechada",
   sem_interesse: "Sem interesse",
@@ -345,7 +346,7 @@ function negResumo(n) {
     n.valor_tabela ? `tabela ${brl(n.valor_tabela)}` : null, desc != null ? `desconto ${desc.toLocaleString("pt-BR")}%` : null]
     .filter(Boolean).join(" · ");
 }
-const ANTES_PROPOSTA = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou"];
+const ANTES_PROPOSTA = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "negociacao"];
 
 // muda a etapa do lead (com histórico e evento para a Meta), usado pela negociação
 async function setStage(env, ctx, lead, stage, extra = {}) {

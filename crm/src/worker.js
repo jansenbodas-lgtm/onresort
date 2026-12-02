@@ -5,7 +5,7 @@
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
-import { enviarEtapaGoogle, googleEnabled, buscarConversoes, relatorioGoogle } from "./google.js";
+import { enviarEtapaGoogle, googleEnabled, buscarConversoes, relatorioGoogle, analiseCampanha } from "./google.js";
 
 export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "negociacao", "proposta", "venda", "sem_interesse", "perdido"];
 export const STAGE_LABEL = {
@@ -665,6 +665,11 @@ async function handleApi(request, env, url, ctx) {
   if (parts[0] === "migrar" && m === "POST") return migrar(env);
   if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
   if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
+  if (parts[0] === "google" && parts[1] === "analise" && m === "GET") {
+    if (!googleEnabled(env)) return json({ ok: false, error: "Google Ads não configurado no Worker crm." });
+    const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias") || "30", 10) || 30, 1), 90);
+    return json({ ok: true, ...(await analiseCampanha(env, url.searchParams.get("campanha") || "", dias)) });
+  }
   if (parts[0] === "google" && parts[1] === "reenviar" && m === "POST") return googleReenviar(url, env);
   if (parts[0] === "empreendimentos") {
     if (parts.length === 1 && m === "GET") return listEmps(env);

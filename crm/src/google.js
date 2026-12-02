@@ -261,3 +261,62 @@ export async function relatorioGoogle(env, { dias = 30, gclidsPorDia = {} } = {}
   }
   return { de: dia(ini), ate: dia(fim), campanhas, termos, gclidCampanha };
 }
+
+/* ---------- Análise detalhada de uma campanha (somente leitura) ---------- */
+export async function analiseCampanha(env, campanhaId, dias = 30) {
+  const id = String(campanhaId).replace(/\D/g, "");
+  const fim = new Date(), ini = new Date(Date.now() - (dias - 1) * 86400000);
+  const P = `segments.date BETWEEN '${dia(ini)}' AND '${dia(fim)}'`;
+  const C = `campaign.id = ${id}`;
+  const M = "metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.all_conversions";
+  const Q = {
+    campanha: `SELECT campaign.name, campaign.status, campaign.advertising_channel_type, campaign.bidding_strategy_type,
+      campaign.maximize_conversions.target_cpa_micros, campaign.target_cpa.target_cpa_micros, campaign.manual_cpc.enhanced_cpc_enabled,
+      campaign.network_settings.target_search_network, campaign.network_settings.target_partner_search_network, campaign.network_settings.target_content_network,
+      campaign.geo_target_type_setting.positive_geo_target_type, campaign_budget.amount_micros, ${M},
+      metrics.ctr, metrics.average_cpc, metrics.search_impression_share, metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share,
+      metrics.search_top_impression_share, metrics.search_absolute_top_impression_share
+      FROM campaign WHERE ${C} AND ${P}`,
+    grupos: `SELECT ad_group.id, ad_group.name, ad_group.status, ad_group.cpc_bid_micros, ${M} FROM ad_group WHERE ${C} AND ${P}`,
+    palavras: `SELECT ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status,
+      ad_group_criterion.quality_info.quality_score, ad_group_criterion.quality_info.search_predicted_ctr, ad_group_criterion.quality_info.creative_quality_score,
+      ad_group_criterion.quality_info.post_click_quality_score, ${M} FROM keyword_view WHERE ${C} AND ${P}`,
+    palavras_todas: `SELECT ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group_criterion.negative
+      FROM ad_group_criterion WHERE ${C} AND ad_group_criterion.type = 'KEYWORD' AND ad_group_criterion.status != 'REMOVED'`,
+    termos: `SELECT search_term_view.search_term, search_term_view.status, ad_group.name, ${M} FROM search_term_view WHERE ${C} AND ${P} ORDER BY metrics.cost_micros DESC LIMIT 300`,
+    anuncios: `SELECT ad_group.name, ad_group_ad.ad.id, ad_group_ad.status, ad_group_ad.ad_strength, ad_group_ad.policy_summary.approval_status,
+      ad_group_ad.ad.final_urls, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, ${M}
+      FROM ad_group_ad WHERE ${C} AND ${P}`,
+    dispositivos: `SELECT segments.device, ${M} FROM campaign WHERE ${C} AND ${P}`,
+    dias_semana: `SELECT segments.day_of_week, ${M} FROM campaign WHERE ${C} AND ${P}`,
+    horas: `SELECT segments.hour_of_day, ${M} FROM campaign WHERE ${C} AND ${P}`,
+    conversoes: `SELECT segments.conversion_action_name, metrics.conversions, metrics.all_conversions FROM campaign WHERE ${C} AND ${P}`,
+    negativas: `SELECT campaign_criterion.keyword.text, campaign_criterion.keyword.match_type FROM campaign_criterion
+      WHERE ${C} AND campaign_criterion.negative = TRUE AND campaign_criterion.type = 'KEYWORD'`,
+    listas_negativas: `SELECT campaign_shared_set.shared_set, shared_set.name, shared_set.member_count FROM campaign_shared_set WHERE ${C} AND campaign_shared_set.status = 'ENABLED'`,
+    locais_alvo: `SELECT campaign_criterion.location.geo_target_constant, campaign_criterion.negative, campaign_criterion.bid_modifier FROM campaign_criterion
+      WHERE ${C} AND campaign_criterion.type = 'LOCATION'`,
+    programacao: `SELECT campaign_criterion.ad_schedule.day_of_week, campaign_criterion.ad_schedule.start_hour, campaign_criterion.ad_schedule.end_hour
+      FROM campaign_criterion WHERE ${C} AND campaign_criterion.type = 'AD_SCHEDULE'`,
+    cidades: `SELECT segments.geo_target_city, geographic_view.location_type, ${M} FROM geographic_view WHERE ${C} AND ${P} ORDER BY metrics.cost_micros DESC LIMIT 40`,
+    recursos: `SELECT campaign_asset.field_type, asset.type, asset.sitelink_asset.link_text, asset.callout_asset.callout_text, asset.call_asset.phone_number, campaign_asset.status
+      FROM campaign_asset WHERE ${C} AND campaign_asset.status != 'REMOVED'`
+  };
+  const out = { campanha_id: id, de: dia(ini), ate: dia(fim) };
+  for (const [k, q] of Object.entries(Q)) {
+    try { out[k] = await gaql(env, q.replace(/\s+/g, " ")); }
+    catch (err) { out[k] = { erro: err.message }; }
+  }
+  // nomes dos locais (alvo e cidades de onde vieram os cliques)
+  try {
+    const rn = new Set();
+    (Array.isArray(out.locais_alvo) ? out.locais_alvo : []).forEach((x) => x.campaignCriterion && x.campaignCriterion.location && rn.add(x.campaignCriterion.location.geoTargetConstant));
+    (Array.isArray(out.cidades) ? out.cidades : []).forEach((x) => x.segments && x.segments.geoTargetCity && rn.add(x.segments.geoTargetCity));
+    const lista = [...rn].filter(Boolean).slice(0, 100);
+    if (lista.length) {
+      const g = await gaql(env, `SELECT geo_target_constant.resource_name, geo_target_constant.canonical_name FROM geo_target_constant WHERE geo_target_constant.resource_name IN (${lista.map((r) => `'${r}'`).join(",")})`);
+      out.nomes_locais = Object.fromEntries(g.map((x) => [x.geoTargetConstant.resourceName, x.geoTargetConstant.canonicalName]));
+    }
+  } catch (err) { out.nomes_locais = { erro: err.message }; }
+  return out;
+}

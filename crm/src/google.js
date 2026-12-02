@@ -281,7 +281,7 @@ export async function analiseCampanha(env, campanhaId, dias = 30) {
     palavras: `SELECT ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status,
       ad_group_criterion.quality_info.quality_score, ad_group_criterion.quality_info.search_predicted_ctr, ad_group_criterion.quality_info.creative_quality_score,
       ad_group_criterion.quality_info.post_click_quality_score, ${M} FROM keyword_view WHERE ${C} AND ${P}`,
-    palavras_todas: `SELECT ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group_criterion.negative
+    palavras_todas: `SELECT ad_group.id, ad_group.name, ad_group_criterion.criterion_id, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group_criterion.negative
       FROM ad_group_criterion WHERE ${C} AND ad_group_criterion.type = 'KEYWORD' AND ad_group_criterion.status != 'REMOVED'`,
     termos: `SELECT search_term_view.search_term, search_term_view.status, ad_group.name, ${M} FROM search_term_view WHERE ${C} AND ${P} ORDER BY metrics.cost_micros DESC LIMIT 300`,
     anuncios: `SELECT ad_group.name, ad_group_ad.ad.id, ad_group_ad.status, ad_group_ad.ad_strength, ad_group_ad.policy_summary.approval_status,

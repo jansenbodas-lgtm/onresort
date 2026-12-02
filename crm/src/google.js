@@ -190,3 +190,66 @@ export async function enviarEtapaGoogle(env, lead, nomeConversao, opts = {}) {
   if (!r.ok) return { ok: false, nome, error: (d.error && d.error.message) || `HTTP ${r.status}` };
   return { ok: true, nome, requestId: d.requestId };
 }
+
+/* ---------- Relatório de campanhas (Google Ads API, somente leitura) ---------- */
+async function gaql(env, query) {
+  const version = env.GOOGLE_ADS_API_VERSION || "v26";
+  const base = env.GOOGLE_ADS_URL || "https://googleads.googleapis.com";
+  const headers = { authorization: "Bearer " + (await accessToken(env)), "content-type": "application/json" };
+  if (env.GOOGLE_ADS_LOGIN_CUSTOMER_ID) headers["login-customer-id"] = String(env.GOOGLE_ADS_LOGIN_CUSTOMER_ID).replace(/\D/g, "");
+  const out = [];
+  let pageToken;
+  do {
+    const r = await fetch(`${base}/${version}/customers/${customerId(env)}/googleAds:search`, {
+      method: "POST", headers, body: JSON.stringify(pageToken ? { query, pageToken } : { query })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const e = Array.isArray(d) ? d[0] : d;
+      throw new Error("Google Ads API: " + ((e && e.error && e.error.message) || r.status));
+    }
+    out.push(...(d.results || []));
+    pageToken = d.nextPageToken;
+  } while (pageToken && out.length < 20000);
+  return out;
+}
+const reais = (micros) => Math.round(Number(micros || 0) / 10000) / 100;
+const dia = (d) => d.toISOString().slice(0, 10);
+
+/**
+ * Custos e resultados por campanha no período + termos de pesquisa mais caros
+ * + de qual campanha veio cada gclid informado (para cruzar com os leads do CRM).
+ */
+export async function relatorioGoogle(env, { dias = 30, gclidsPorDia = {} } = {}) {
+  const fim = new Date(), ini = new Date(Date.now() - (dias - 1) * 86400000);
+  const periodo = `segments.date BETWEEN '${dia(ini)}' AND '${dia(fim)}'`;
+  const camp = await gaql(env, `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type,
+      campaign_budget.amount_micros, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions
+      FROM campaign WHERE ${periodo} AND metrics.impressions > 0`);
+  const campanhas = camp.map((x) => ({
+    id: String(x.campaign.id), nome: x.campaign.name, status: x.campaign.status, tipo: x.campaign.advertisingChannelType,
+    orcamento_dia: reais(x.campaignBudget && x.campaignBudget.amountMicros),
+    custo: reais(x.metrics.costMicros), impressoes: Number(x.metrics.impressions || 0),
+    cliques: Number(x.metrics.clicks || 0), conversoes_google: Math.round(Number(x.metrics.conversions || 0) * 10) / 10
+  }));
+  let termos = [];
+  try {
+    const t = await gaql(env, `SELECT search_term_view.search_term, campaign.name, metrics.cost_micros, metrics.clicks, metrics.conversions
+        FROM search_term_view WHERE ${periodo} AND metrics.clicks > 0 ORDER BY metrics.cost_micros DESC LIMIT 60`);
+    termos = t.map((x) => ({
+      termo: x.searchTermView.searchTerm, campanha: x.campaign.name, custo: reais(x.metrics.costMicros),
+      cliques: Number(x.metrics.clicks || 0), conversoes_google: Math.round(Number(x.metrics.conversions || 0) * 10) / 10
+    }));
+  } catch (err) { termos = { erro: err.message }; }
+  // gclid -> campanha (click_view só aceita um dia por consulta; só os dias com leads)
+  const gclidCampanha = {};
+  for (const [d, gclids] of Object.entries(gclidsPorDia).slice(0, 90)) {
+    try {
+      const lista = gclids.slice(0, 200).map((g) => `'${String(g).replace(/[^\w-]/g, "")}'`).join(",");
+      const rows = await gaql(env, `SELECT click_view.gclid, campaign.id, campaign.name FROM click_view
+          WHERE segments.date = '${d}' AND click_view.gclid IN (${lista})`);
+      rows.forEach((x) => { gclidCampanha[x.clickView.gclid] = { id: String(x.campaign.id), nome: x.campaign.name }; });
+    } catch {}
+  }
+  return { de: dia(ini), ate: dia(fim), campanhas, termos, gclidCampanha };
+}

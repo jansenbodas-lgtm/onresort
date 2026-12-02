@@ -12,6 +12,7 @@ Um só CRM para os leads de todos os empreendimentos (ON Resort, Swell, Coupé, 
   - Secrets: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`. Variável `GOOGLE_ADS_CUSTOMER_ID` no `wrangler.jsonc`.
   - O projeto do Google Cloud precisa do nível de acesso **Explorer** na Google Ads API (para descobrir os IDs). Alternativa: Secret/variável `GOOGLE_CONVERSOES` = `CRM_MarcouVisita=123,CRM_VendaFechada=456`.
 - **Negociação e Propostas:** etapa "Negociação" no pipeline (evento `CRM_Negociacao` na Meta e no Google Ads) e aba **Propostas** com as propostas de cada lead (unidade, valor de tabela, valor proposto, desconto, entrada, condição, validade e status: em análise, contraproposta, aceita, recusada, expirada). Registrar uma proposta leva o lead para "Fez proposta"; marcar como aceita pode fechar a venda com o valor da proposta. A importação dos CRMs antigos também traz as propostas.
+- **Relatório Google:** botão no topo do painel. Mostra o gasto de cada campanha (7, 30 ou 90 dias) ao lado dos leads que ela trouxe e de quantos viraram lead bom, visita, proposta e venda (ligação pelo gclid), mais os termos de pesquisa que mais gastaram. Somente leitura pela Google Ads API (nível de acesso Exploração). "Copiar para análise" copia o relatório em texto.
 - **CSV Google Ads:** exporta as mesmas conversões off-line para upload manual, se preferir.
 
 ## Deploy (Workers Builds)

@@ -5,7 +5,7 @@
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
-import { enviarEtapaGoogle, googleEnabled, buscarConversoes } from "./google.js";
+import { enviarEtapaGoogle, googleEnabled, buscarConversoes, relatorioGoogle } from "./google.js";
 
 export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "negociacao", "proposta", "venda", "sem_interesse", "perdido"];
 export const STAGE_LABEL = {
@@ -180,6 +180,59 @@ async function googleTeste(env) {
   } catch (err) {
     return json({ ok: false, error: err.message });
   }
+}
+
+// Relatório: custo de cada campanha do Google × qualidade dos leads no CRM
+const ETAPAS_QUALIFICADAS = ["consegui_falar", "visita_marcada", "visitou", "negociacao", "proposta", "venda"];
+const diaSP = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(iso));
+async function googleRelatorio(url, env) {
+  if (!googleEnabled(env)) return json({ ok: false, error: "Google Ads não configurado no Worker crm." });
+  const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias") || "30", 10) || 30, 1), 90);
+  const emp = slugify(url.searchParams.get("emp") || "");
+  const chave = `google_relatorio_${dias}`;
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT, atualizado_em INTEGER)").run();
+  const desde = new Date(Date.now() - dias * 86400000).toISOString();
+  const { results: leads } = await env.DB.prepare(
+    "SELECT id, empreendimento, stage, valor, gclid, created_at FROM leads WHERE gclid IS NOT NULL AND gclid <> '' AND created_at >= ?").bind(desde).all();
+  let rel, quando = Date.now();
+  const cache = await env.DB.prepare("SELECT valor, atualizado_em FROM config WHERE chave = ?").bind(chave).first();
+  if (cache && Date.now() - cache.atualizado_em < 20 * 60000 && url.searchParams.get("atualizar") !== "1") { rel = JSON.parse(cache.valor); quando = cache.atualizado_em; }
+  else {
+    const gclidsPorDia = {};
+    for (const l of leads) {
+      const d = diaSP(l.created_at), antes = diaSP(new Date(new Date(l.created_at).getTime() - 86400000).toISOString());
+      for (const x of [d, antes]) (gclidsPorDia[x] = gclidsPorDia[x] || []).push(l.gclid);
+    }
+    try { rel = await relatorioGoogle(env, { dias, gclidsPorDia }); }
+    catch (err) { return json({ ok: false, error: err.message }); }
+    await env.DB.prepare("INSERT INTO config (chave, valor, atualizado_em) VALUES (?, ?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em")
+      .bind(chave, JSON.stringify(rel), Date.now()).run();
+  }
+  const porId = {};
+  rel.campanhas.forEach((c) => { porId[c.id] = { ...c, leads: 0, qualificados: 0, visitas: 0, propostas: 0, vendas: 0, valor_vendas: 0 }; });
+  const naoId = { id: "", nome: "Lead com gclid sem campanha identificada", custo: 0, leads: 0, qualificados: 0, visitas: 0, propostas: 0, vendas: 0, valor_vendas: 0 };
+  for (const l of leads) {
+    if (emp && l.empreendimento !== emp) continue;
+    const c = rel.gclidCampanha[l.gclid];
+    let alvo = c ? porId[c.id] : naoId;
+    if (c && !alvo) alvo = porId[c.id] = { id: c.id, nome: c.nome, custo: 0, impressoes: 0, cliques: 0, leads: 0, qualificados: 0, visitas: 0, propostas: 0, vendas: 0, valor_vendas: 0 };
+    alvo.leads++;
+    const i = STAGES.indexOf(l.stage);
+    if (ETAPAS_QUALIFICADAS.includes(l.stage)) alvo.qualificados++;
+    if (i >= STAGES.indexOf("visita_marcada") && ETAPAS_QUALIFICADAS.includes(l.stage)) alvo.visitas++;
+    if (["negociacao", "proposta", "venda"].includes(l.stage)) alvo.propostas++;
+    if (l.stage === "venda") { alvo.vendas++; alvo.valor_vendas += Number(l.valor) || 0; }
+  }
+  const campanhas = Object.values(porId).concat(naoId.leads ? [naoId] : []).map((c) => ({
+    ...c,
+    custo_por_lead: c.id && c.leads ? Math.round(c.custo / c.leads * 100) / 100 : null,
+    custo_por_qualificado: c.id && c.qualificados ? Math.round(c.custo / c.qualificados * 100) / 100 : null
+  })).sort((a, b) => b.custo - a.custo);
+  const tot = campanhas.reduce((t, c) => { for (const k of ["custo", "cliques", "leads", "qualificados", "visitas", "propostas", "vendas"]) t[k] += Number(c[k]) || 0; return t; },
+    { custo: 0, cliques: 0, leads: 0, qualificados: 0, visitas: 0, propostas: 0, vendas: 0 });
+  tot.custo = Math.round(tot.custo * 100) / 100;
+  return json({ ok: true, de: rel.de, ate: rel.ate, conta: env.GOOGLE_ADS_CUSTOMER_ID, empreendimento: emp || null,
+    atualizado_em: quando, totais: tot, campanhas, termos: rel.termos });
 }
 
 function notify(env, ctx, data) {
@@ -578,6 +631,7 @@ async function handleApi(request, env, url, ctx) {
 
   if (parts[0] === "migrar" && m === "POST") return migrar(env);
   if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
+  if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
   if (parts[0] === "empreendimentos") {
     if (parts.length === 1 && m === "GET") return listEmps(env);
     if (parts.length === 1 && m === "POST") return createEmp(request, env);

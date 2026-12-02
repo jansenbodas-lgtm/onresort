@@ -140,6 +140,17 @@ dialog h3{margin:0 0 12px;font-weight:500}
 .outros{background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:10px 12px;font-size:13.5px}
 .outros button{background:none;border:0;padding:0;color:var(--orange-d);font-weight:600;text-decoration:underline;cursor:pointer}
 #dlgEmp{width:min(860px,96vw)}
+#dlgRel{width:min(1100px,97vw)}
+.rel-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.rel-top select{padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.rel-kpis{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.rel-kpis div{background:var(--stone);border-radius:10px;padding:8px 12px;min-width:110px}
+.rel-kpis b{display:block;font-size:18px}.rel-kpis span{font-size:12px;color:var(--ink2)}
+.rel-t{width:100%;border-collapse:collapse;font-size:13.5px}
+.rel-t th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);text-align:right;padding:6px;white-space:nowrap}
+.rel-t td{padding:6px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rel-t th:first-child,.rel-t td:first-child{text-align:left;white-space:normal}
+.rel-t .ruim{color:var(--red);font-weight:600}.rel-t .bom{color:var(--green);font-weight:600}
 .emp-table{width:100%;border-collapse:collapse;font-size:14px}
 .emp-table th{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink2);text-align:left;padding:6px}
 .emp-table td{padding:4px 6px;border-top:1px solid var(--line)}
@@ -160,6 +171,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <button class="btn btn-g" id="reload">Atualizar</button>
   <a class="btn btn-g" id="csvAll" href="/api/leads?formato=csv">Exportar CSV</a>
   <a class="btn btn-g" id="csvGoogle" href="/api/leads?formato=google" title="Conversões off-line (gclid) para enviar ao Google Ads: Metas > Conversões > Uploads">CSV Google Ads</a>
+  <button class="btn btn-g" id="relBtn" title="Gasto de cada campanha do Google × qualidade dos leads no CRM">Relatório Google</button>
   <button class="btn btn-g" id="empBtn">Empreendimentos</button>
   <button class="btn btn-o" id="newLead">+ Novo lead</button>
 </header>
@@ -217,6 +229,13 @@ dialog h3{margin:0 0 12px;font-weight:500}
     <p class="small f full" id="negErr" style="color:var(--red);margin:0"></p>
     <div class="f full" style="display:flex;gap:8px;flex-direction:row;align-items:center"><button type="button" class="btn-del" id="negDel" hidden>Excluir proposta</button><span class="sp"></span><button type="button" class="btn btn-l" id="negCancel">Cancelar</button><button class="btn btn-o">Salvar proposta</button></div>
   </form>
+</dialog>
+<dialog id="dlgRel">
+  <h3>Relatório Google Ads × CRM</h3>
+  <div class="rel-top"><select id="relDias"><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="90">Últimos 90 dias</option></select>
+    <button class="btn btn-l" id="relAtualizar">Atualizar agora</button><button class="btn btn-l" id="relCopiar" title="Copia o relatório em texto para colar na conversa com o Claude">Copiar para análise</button>
+    <span class="small" id="relInfo"></span><span class="sp" style="flex:1"></span><button class="btn btn-l" id="relClose">Fechar</button></div>
+  <div id="relBody"><p class="small">Carregando…</p></div>
 </dialog>
 <dialog id="dlgEmp">
   <h3>Empreendimentos</h3>
@@ -461,6 +480,30 @@ var tq;$("#q").addEventListener("input",function(){clearTimeout(tq);tq=setTimeou
 ["#fInt","#fOrig","#fObj"].forEach(function(s){$(s).onchange=render});
 $("#fEmp").onchange=function(){try{localStorage.setItem(LS_EMP,empAtual())}catch(_){}csvLinks();$("#fInt").value="";$("#fOrig").value="";render()};
 function empRows(){$("#empRows").innerHTML=EMPS.map(function(e){return'<tr data-slug="'+esc(e.slug)+'"><td><input type="color" name="cor" value="'+esc(e.cor||"#999999")+'"></td><td><input type="text" name="nome" value="'+esc(e.nome)+'"></td><td class="emp-slug">'+esc(e.slug)+'</td><td><input type="text" name="meta_pixel_id" value="'+esc(e.meta_pixel_id||"")+'" placeholder="ID do pixel"></td><td><input type="text" name="site_url" value="'+esc(e.site_url||"")+'" placeholder="https://..."></td><td><input type="checkbox" name="ativo"'+(e.ativo?" checked":"")+'></td><td><button class="btn btn-l" data-save="'+esc(e.slug)+'">Salvar</button></td></tr>'}).join("")}
+/* Relatório Google Ads × CRM */
+var relDados=null;
+function rs(v){return v==null?"—":"R$ "+Number(v).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})}
+function relLoad(forcar){$("#relBody").innerHTML='<p class="small">Consultando o Google Ads…</p>';$("#relInfo").textContent="";
+  var e=empAtual();api("/api/google/relatorio?dias="+$("#relDias").value+(e?"&emp="+encodeURIComponent(e):"")+(forcar?"&atualizar=1":"")).then(function(d){
+    if(!d.ok)throw new Error(d.error||"Falha");relDados=d;var t=d.totais;
+    $("#relInfo").textContent=dt(d.de+"T12:00:00",false)+" a "+dt(d.ate+"T12:00:00",false)+" · atualizado "+new Date(d.atualizado_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+(e?" · leads de "+empNome(e):"");
+    var k=[["Gasto",rs(t.custo)],["Cliques",t.cliques],["Leads (Google)",t.leads],["Custo por lead",t.leads?rs(t.custo/t.leads):"—"],["Leads bons",t.qualificados],["Custo por lead bom",t.qualificados?rs(t.custo/t.qualificados):"—"],["Visitas",t.visitas],["Vendas",t.vendas]];
+    var h='<div class="rel-kpis">'+k.map(function(x){return'<div><b>'+x[1]+'</b><span>'+x[0]+'</span></div>'}).join("")+'</div>';
+    h+='<div class="small" style="margin-bottom:6px">“Leads bons” = chegaram a Consegui falar ou além (sem contar Sem interesse/Perdido). Os leads são ligados à campanha pelo clique do Google (gclid).</div>';
+    h+='<div style="overflow:auto;max-height:46vh"><table class="rel-t"><thead><tr><th>Campanha</th><th>Status</th><th>Gasto</th><th>Cliques</th><th>CPC</th><th>Conv. Google</th><th>Leads CRM</th><th>Custo/lead</th><th>Leads bons</th><th>Custo/lead bom</th><th>Visitas</th><th>Propostas</th><th>Vendas</th></tr></thead><tbody>'+
+      d.campanhas.map(function(c){var semLead=c.custo>=50&&!c.leads;return'<tr><td>'+esc(c.nome)+'</td><td>'+esc(({ENABLED:"Ativa",PAUSED:"Pausada",REMOVED:"Removida"})[c.status]||c.status||"")+'</td><td class="'+(semLead?"ruim":"")+'">'+rs(c.custo)+'</td><td>'+(c.cliques||0)+'</td><td>'+(c.cliques?rs(c.custo/c.cliques):"—")+'</td><td>'+(c.conversoes_google==null?"—":c.conversoes_google)+'</td><td>'+c.leads+'</td><td>'+rs(c.custo_por_lead)+'</td><td class="'+(c.qualificados?"bom":"")+'">'+c.qualificados+'</td><td>'+rs(c.custo_por_qualificado)+'</td><td>'+c.visitas+'</td><td>'+c.propostas+'</td><td>'+c.vendas+'</td></tr>'}).join("")+'</tbody></table></div>';
+    if(Array.isArray(d.termos)&&d.termos.length){h+='<h3 style="margin:16px 0 8px;font-size:16px">Termos de pesquisa que mais gastaram</h3><div style="overflow:auto;max-height:30vh"><table class="rel-t"><thead><tr><th>O que a pessoa pesquisou</th><th>Campanha</th><th>Gasto</th><th>Cliques</th><th>Conv. Google</th></tr></thead><tbody>'+
+      d.termos.map(function(x){return'<tr><td>'+esc(x.termo)+'</td><td style="text-align:left">'+esc(x.campanha)+'</td><td class="'+(x.custo>=20&&!x.conversoes_google?"ruim":"")+'">'+rs(x.custo)+'</td><td>'+x.cliques+'</td><td>'+x.conversoes_google+'</td></tr>'}).join("")+'</tbody></table></div>'}
+    $("#relBody").innerHTML=h}).catch(function(err){$("#relBody").innerHTML='<p class="small" style="color:var(--red)">Erro: '+esc(err.message)+'</p>'})}
+function relTexto(d){var L=["Relatório Google Ads × CRM ("+d.de+" a "+d.ate+")"+(d.empreendimento?" · "+d.empreendimento:""),"Totais: gasto "+rs(d.totais.custo)+", cliques "+d.totais.cliques+", leads "+d.totais.leads+", leads bons "+d.totais.qualificados+", visitas "+d.totais.visitas+", vendas "+d.totais.vendas,"","Campanha | status | gasto | cliques | conv. Google | leads CRM | leads bons | visitas | propostas | vendas"];
+  d.campanhas.forEach(function(c){L.push([c.nome,c.status,rs(c.custo),c.cliques,c.conversoes_google,c.leads,c.qualificados,c.visitas,c.propostas,c.vendas].join(" | "))});
+  if(Array.isArray(d.termos)){L.push("","Termo | campanha | gasto | cliques | conv. Google");d.termos.forEach(function(x){L.push([x.termo,x.campanha,rs(x.custo),x.cliques,x.conversoes_google].join(" | "))})}
+  return L.join("\n")}
+$("#relBtn").onclick=function(){$("#dlgRel").showModal();relLoad(false)};
+$("#relDias").onchange=function(){relLoad(false)};
+$("#relAtualizar").onclick=function(){relLoad(true)};
+$("#relClose").onclick=function(){$("#dlgRel").close()};
+$("#relCopiar").onclick=function(){if(!relDados)return;var t=relTexto(relDados);(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast("Relatório copiado. Cole na conversa com o Claude.")}).catch(function(){prompt("Copie o texto:",t)})};
 $("#empBtn").onclick=function(){empRows();$("#dlgEmp").showModal()};
 $("#empClose").onclick=function(){$("#dlgEmp").close()};
 $("#googleBtn").onclick=function(){var b=this;b.disabled=true;$("#migrarRes").textContent="Conectando ao Google Ads…";
@@ -475,7 +518,7 @@ $("#empAdd").addEventListener("submit",function(e){e.preventDefault();var f=e.ta
 $("#empAdd [name=nome]").addEventListener("input",function(e){var s=$("#empAdd [name=slug]");if(!s.dataset.touched)s.value=e.target.value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,40)});
 $("#empAdd [name=slug]").addEventListener("input",function(e){e.target.dataset.touched=1});
 $("#reload").onclick=load;
-setInterval(function(){if($("#drawer").hidden&&!$("#dlgNew").open&&!$("#dlgEmp").open&&!$("#dlgNeg").open)load()},60000);
+setInterval(function(){if($("#drawer").hidden&&!$("#dlgNew").open&&!$("#dlgEmp").open&&!$("#dlgNeg").open&&!$("#dlgRel").open)load()},60000);
 load();
 })();
 </script>

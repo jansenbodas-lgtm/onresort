@@ -35,7 +35,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS atividades (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), tipo TEXT NOT NULL DEFAULT 'nota', texto TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ativ_lead ON atividades(lead_id)`,
   `CREATE TABLE IF NOT EXISTS negociacoes (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), unidade TEXT, tipologia TEXT, valor_tabela REAL, valor_proposta REAL, entrada REAL, condicao TEXT, validade TEXT, status TEXT NOT NULL DEFAULT 'em_analise', observacoes TEXT, legado TEXT)`,
-  `CREATE INDEX IF NOT EXISTS idx_neg_lead ON negociacoes(lead_id)`
+  `CREATE INDEX IF NOT EXISTS idx_neg_lead ON negociacoes(lead_id)`,
+  // leads importados que foram excluídos no CRM: a importação não os traz de volta
+  `CREATE TABLE IF NOT EXISTS legado_excluido (legado TEXT PRIMARY KEY, excluido_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`
 ];
 let schemaOk = false;
 async function ensureSchema(db) {
@@ -591,7 +593,7 @@ const FONTES = [
   { binding: "OLD_ONRESORT", slug: "on-resort", nome: "ON Resort Cidade Jardim" },
   { binding: "OLD_SWELL", slug: "swell", nome: "Swell" },
   { binding: "OLD_COUPE", slug: "coupe", nome: "Coupé" },
-  { binding: "OLD_AULATESTE2", slug: "aulateste2", nome: "aulateste2" }
+  { binding: "OLD_AULATESTE2", slug: "peninsula", nome: "Endless Península", legado: "aulateste2" }
 ];
 const COLS_LEAD = ["created_at", "updated_at", "nome", "telefone", "telefone_digitos", "email", "interesse", "objetivo", "stage", "origem", "cta",
   "unidade", "valor", "visita_em", "proxima_acao", "motivo_perda", "observacoes", ...UTM, "referrer", "pagina", "cidade", "user_agent", "fbp", "fbc", "client_ip"];
@@ -620,9 +622,10 @@ async function migrar(env) {
     try { ({ results: leads } = await db.prepare("SELECT * FROM leads ORDER BY id").all()); }
     catch { relatorio.push({ empreendimento: f.nome, status: "sem tabela de leads" }); continue; }
     await ensureEmp(env.DB, f.slug, f.nome);
-    let novos = 0, ja = 0, propostas = 0;
+    let novos = 0, ja = 0, propostas = 0, excluidos = 0;
     for (const l of leads) {
-      const legado = `${f.slug}:${l.id}`;
+      const legado = `${f.legado || f.slug}:${l.id}`;
+      if (await env.DB.prepare("SELECT 1 FROM legado_excluido WHERE legado = ?").bind(legado).first()) { excluidos++; continue; }
       const existente = await env.DB.prepare("SELECT id FROM leads WHERE legado = ?").bind(legado).first();
       if (existente) { ja++; propostas += await importarNegs(env, db, f.slug, l.id, existente.id); continue; }
       const row = { empreendimento: f.slug, legado };
@@ -642,7 +645,7 @@ async function migrar(env) {
       propostas += await importarNegs(env, db, f.slug, l.id, novoId);
       novos++;
     }
-    relatorio.push({ empreendimento: f.nome, total: leads.length, importados: novos, ja_existiam: ja, propostas });
+    relatorio.push({ empreendimento: f.nome, total: leads.length, importados: novos, ja_existiam: ja, propostas, excluidos });
   }
   return json({ ok: true, relatorio });
 }
@@ -682,6 +685,8 @@ async function handleApi(request, env, url, ctx) {
     }
     if (m === "PATCH") return updateLead(id, request, env, ctx);
     if (m === "DELETE") {
+      const alvo = await env.DB.prepare("SELECT legado FROM leads WHERE id = ?").bind(id).first();
+      if (alvo && alvo.legado) await env.DB.prepare("INSERT OR IGNORE INTO legado_excluido (legado) VALUES (?)").bind(alvo.legado).run();
       await env.DB.batch([
         env.DB.prepare("DELETE FROM atividades WHERE lead_id = ?").bind(id),
         env.DB.prepare("DELETE FROM negociacoes WHERE lead_id = ?").bind(id),

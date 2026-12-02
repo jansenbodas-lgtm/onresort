@@ -18,7 +18,8 @@
     { "binding": "OLD_ONRESORT", "database_name": "onresort-crm", "database_id": "65fe54a8-ab73-40ff-bc1f-355da5984443" },
     { "binding": "OLD_SWELL", "database_name": "swell-crm", "database_id": "e266bf3b-c807-4394-9eb3-8f2f2e477a1e" },
     { "binding": "OLD_COUPE", "database_name": "coupe-crm", "database_id": "df32d7f9-94e1-4cd7-b2dd-3370a4a1a43d" },
-    { "binding": "OLD_AULATESTE2", "database_name": "aulateste2-crm", "database_id": "5d8bba43-1214-426a-8bed-59ee45da75fd" }
+    { "binding": "OLD_AULATESTE2", "database_name": "aulateste2-crm", "database_id": "5d8bba43-1214-426a-8bed-59ee45da75fd" },
+    { "binding": "OLD_APARTAMENTOS", "database_name": "apartamentos-crm", "database_id": "7a588b36-e24f-4721-97f8-6696feac44d0" }
   ],
   "rules": [
     { "type": "Text", "globs": ["**/*.html"], "fallthrough": true }

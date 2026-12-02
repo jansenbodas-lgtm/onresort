@@ -94,10 +94,11 @@ async function getEmp(db, slug) {
   return db.prepare("SELECT * FROM empreendimentos WHERE slug = ?").bind(slug).first();
 }
 // empreendimento desconhecido vindo de uma landing nova é criado na hora
-async function ensureEmp(db, slug, nome) {
+async function ensureEmp(db, slug, nome, pixel) {
   let emp = await getEmp(db, slug);
   if (!emp) {
-    await db.prepare("INSERT OR IGNORE INTO empreendimentos (slug, nome, cor) VALUES (?, ?, ?)").bind(slug, clean(nome, 80) || slug, "#94a3b8").run();
+    const px = String(pixel || "").replace(/\D/g, "").slice(0, 20) || null; // só vale na criação
+    await db.prepare("INSERT OR IGNORE INTO empreendimentos (slug, nome, cor, meta_pixel_id) VALUES (?, ?, ?, ?)").bind(slug, clean(nome, 80) || slug, "#94a3b8", px).run();
     emp = await getEmp(db, slug);
   }
   return emp;
@@ -302,7 +303,7 @@ async function createLead(request, env, admin, ctx) {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return json({ ok: false, error: "E-mail inválido." }, 400, CORS);
   const empSlug = slugify(b.empreendimento);
   if (!empSlug) return json({ ok: false, error: "Informe o empreendimento." }, 400, CORS);
-  const emp = await ensureEmp(env.DB, empSlug, b.empreendimento_nome);
+  const emp = await ensureEmp(env.DB, empSlug, b.empreendimento_nome, b.empreendimento_pixel);
 
   const manual = admin && (b.manual === true || b.manual === "1" || b.manual === "true");
   const origem = clean(b.origem, 160) || (manual ? "Cadastro manual" : "site");
@@ -614,6 +615,50 @@ async function importarNegs(env, db, slug, oldId, novoId) {
   }
   return n;
 }
+// CRM antigo do portal apartamentos.lancamentobarra.com.br (outro formato de tabela)
+const PORTAL_SLUG = { "coupe-tower": "coupe", endless: "peninsula", geral: "apartamentos" };
+const PORTAL_ETAPA = { "Novo": "novo", "Em atendimento": "consegui_falar", "Visita agendada": "visita_marcada", "Proposta": "proposta", "Vendido": "venda", "Perdido": "perdido" };
+async function migrarPortal(env) {
+  const db = env.OLD_APARTAMENTOS;
+  if (!db) return { empreendimento: "Portal apartamentos", status: "banco antigo não ligado" };
+  let leads = [];
+  try { ({ results: leads } = await db.prepare("SELECT * FROM leads ORDER BY criado_em").all()); }
+  catch { return { empreendimento: "Portal apartamentos", status: "sem tabela de leads" }; }
+  let novos = 0, ja = 0, excluidos = 0;
+  for (const l of leads) {
+    const legado = `apartamentos:${l.id}`;
+    if (await env.DB.prepare("SELECT 1 FROM legado_excluido WHERE legado = ?").bind(legado).first()) { excluidos++; continue; }
+    if (await env.DB.prepare("SELECT id FROM leads WHERE legado = ?").bind(legado).first()) { ja++; continue; }
+    const slugPortal = l.empreendimento_slug || "geral";
+    const slug = slugify(PORTAL_SLUG[slugPortal] || slugPortal) || "apartamentos";
+    await ensureEmp(env.DB, slug, slugPortal === "geral" ? "Portal Imóveis na Barra" : l.empreendimento, env.PORTAL_META_PIXEL_ID || "650460263189144");
+    // mesma pessoa já no CRM unificado neste empreendimento: não duplica, só anota
+    const dup = await env.DB.prepare("SELECT id FROM leads WHERE empreendimento = ? AND telefone_digitos = ? LIMIT 1").bind(slug, digitsOf(l.telefone)).first();
+    if (dup) {
+      // marca para não anotar de novo na próxima importação
+      await env.DB.prepare("INSERT OR IGNORE INTO legado_excluido (legado) VALUES (?)").bind(legado).run();
+      await logActivity(env.DB, dup.id, "sistema", `Também estava no CRM antigo do portal apartamentos (etapa lá: ${l.status || "Novo"})` + (l.notas ? `
+Notas: ${l.notas}` : ""));
+      ja++; continue;
+    }
+    let u = {};
+    try { u = JSON.parse(l.utm || "{}") || {}; } catch {}
+    const row = {
+      empreendimento: slug, legado, created_at: l.criado_em || now(), updated_at: l.atualizado_em || l.criado_em || now(),
+      nome: l.nome || "Sem nome", telefone: l.telefone || "", telefone_digitos: digitsOf(l.telefone), email: l.email || null,
+      interesse: l.tipologia || null, stage: PORTAL_ETAPA[l.status] || "novo",
+      origem: "Portal apartamentos · " + (l.origem || "Site"), cta: l.busca || "Pop-up WhatsApp", observacoes: l.notas || null
+    };
+    UTM.forEach((k) => { if (u[k]) row[k] = String(u[k]).slice(0, 160); });
+    const cols = Object.keys(row);
+    const r = await env.DB.prepare(`INSERT INTO leads (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`).bind(...cols.map((c) => row[c] ?? null)).run();
+    await env.DB.prepare("INSERT INTO atividades (lead_id, tipo, texto) VALUES (?, 'sistema', ?)")
+      .bind(r.meta.last_row_id, `Importado do CRM antigo do portal apartamentos (etapa lá: ${l.status || "Novo"})`).run();
+    novos++;
+  }
+  return { empreendimento: "Portal apartamentos", total: leads.length, importados: novos, ja_existiam: ja, excluidos };
+}
+
 async function migrar(env) {
   const relatorio = [];
   for (const f of FONTES) {
@@ -648,6 +693,7 @@ async function migrar(env) {
     }
     relatorio.push({ empreendimento: f.nome, total: leads.length, importados: novos, ja_existiam: ja, propostas, excluidos });
   }
+  relatorio.push(await migrarPortal(env));
   return json({ ok: true, relatorio });
 }
 

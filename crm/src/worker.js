@@ -182,6 +182,36 @@ async function googleTeste(env) {
   }
 }
 
+// Envia ao Google as etapas que ainda não foram (leads importados ou anteriores à ligação com o Google).
+// Usa o horário real de cada etapa (histórico). O transactionId evita contar duas vezes.
+async function googleReenviar(url, env) {
+  if (!googleEnabled(env)) return json({ ok: false, error: "Google Ads não configurado no Worker crm." });
+  const emp = slugify(url.searchParams.get("emp") || "");
+  const desde = new Date(Date.now() - 90 * 86400000).toISOString();
+  const stmt = env.DB.prepare(`SELECT * FROM leads WHERE created_at >= ? AND ((gclid IS NOT NULL AND gclid <> '') OR pagina LIKE '%gbraid=%' OR pagina LIKE '%wbraid=%') ${emp ? "AND empreendimento = ?" : ""} ORDER BY id`);
+  const { results: leads } = await (emp ? stmt.bind(desde, emp) : stmt.bind(desde)).all();
+  const labelToStage = Object.fromEntries(Object.entries(STAGE_LABEL).map(([k, v]) => [v, k]));
+  const resumo = { leads: leads.length, enviadas: 0, ja_enviadas: 0, falhas: 0, puladas: 0, detalhes: [] };
+  for (const lead of leads) {
+    const { results: ativ } = await env.DB.prepare("SELECT tipo, texto, created_at FROM atividades WHERE lead_id = ? AND tipo IN ('etapa','google') ORDER BY created_at, id").bind(lead.id).all();
+    const quando = {};
+    for (const a of ativ) if (a.tipo === "etapa") { const st = labelToStage[String(a.texto).split("→").pop().trim()]; if (st && !quando[st]) quando[st] = a.created_at; }
+    if (!quando[lead.stage]) quando[lead.stage] = lead.updated_at;
+    const jaFoi = new Set(ativ.filter((a) => a.tipo === "google" && / enviado$/.test(a.texto)).map((a) => (a.texto.match(/(CRM_\w+)/) || [])[1]));
+    for (const st of GOOGLE_STAGES) {
+      if (!quando[st]) continue;
+      const nome = STAGE_EVENT[st];
+      if (jaFoi.has(nome)) { resumo.ja_enviadas++; continue; }
+      const r = await enviarEtapaGoogle(env, lead, nome, { quando: quando[st], valor: (st === "proposta" || st === "venda") ? lead.valor : null });
+      if (r.ok) { resumo.enviadas++; await logActivity(env.DB, lead.id, "google", `Google Ads: ${nome} enviado`); }
+      else if (r.error) { resumo.falhas++; await logActivity(env.DB, lead.id, "google", `Google Ads: falha ao enviar ${nome} (${r.error})`); }
+      else resumo.puladas++;
+      resumo.detalhes.push({ lead: lead.id, nome: lead.nome, conversao: nome, resultado: r.ok ? "enviado" : (r.error || r.motivo) });
+    }
+  }
+  return json({ ok: true, ...resumo });
+}
+
 // Relatório: custo de cada campanha do Google × qualidade dos leads no CRM
 const ETAPAS_QUALIFICADAS = ["consegui_falar", "visita_marcada", "visitou", "negociacao", "proposta", "venda"];
 const diaSP = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(iso));
@@ -632,6 +662,7 @@ async function handleApi(request, env, url, ctx) {
   if (parts[0] === "migrar" && m === "POST") return migrar(env);
   if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
   if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
+  if (parts[0] === "google" && parts[1] === "reenviar" && m === "POST") return googleReenviar(url, env);
   if (parts[0] === "empreendimentos") {
     if (parts.length === 1 && m === "GET") return listEmps(env);
     if (parts.length === 1 && m === "POST") return createEmp(request, env);

@@ -96,7 +96,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .tl i{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:13px;background:var(--stone)}
 .tl .t{font-size:12px;color:var(--ink2)}
 .tl .tx{white-space:pre-line}
-.tl li.sistema .tx,.tl li.etapa .tx,.tl li.meta .tx{color:var(--ink2);font-size:13.5px}
+.tl li.sistema .tx,.tl li.etapa .tx,.tl li.meta .tx,.tl li.negociacao .tx{color:var(--ink2);font-size:13.5px}
 .df{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center}
 .small{font-size:12.5px;color:var(--ink2)}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--brown);color:#fff;padding:10px 18px;border-radius:999px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:40}
@@ -104,7 +104,26 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 dialog{border:0;border-radius:16px;padding:20px;width:min(520px,94vw);box-shadow:0 30px 80px rgba(0,0,0,.3)}
 dialog::backdrop{background:rgba(20,10,5,.45)}
 dialog h3{margin:0 0 12px;font-weight:500}
+/* Negociação */
+.neg{flex:1;min-height:0;display:flex;gap:12px;overflow-x:auto;padding:14px 18px 18px;align-items:flex-start}
+.ncard{background:#fff;border-radius:10px;padding:10px 12px;border:1px solid var(--line);cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.ncard:hover{border-color:var(--orange)}
+.ncard .nm{font-weight:600}.ncard .meta{font-size:12.5px;color:var(--ink2);margin-top:2px}
+.ncard .vals{display:flex;align-items:baseline;gap:8px;margin-top:6px;flex-wrap:wrap}
+.ncard .vp{font-size:17px;font-weight:600;color:var(--brown);font-variant-numeric:tabular-nums}
+.ncard .vt{font-size:12.5px;color:var(--ink2);text-decoration:line-through}
+.desc{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:#fde8d9;color:#9a3f0a}
+.desc.zero{background:#e4f4e8;color:var(--green)}
+.venc{color:var(--red);font-weight:600}
+.neg-list{display:grid;gap:8px}
+.neg-item{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;gap:4px;cursor:pointer;background:#fff}
+.neg-item:hover{border-color:var(--orange)}
+.neg-item .top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.neg-item .stg{font-size:11px;padding:2px 9px}
+.neg-new{display:flex;gap:8px;align-items:center}
+#dlgNeg .calc{font-size:13px;color:var(--ink2);min-height:18px}
 @media(max-width:700px){
+  .neg{padding:12px}.neg .col{flex-basis:84vw}
   .grid{grid-template-columns:1fr}
   header{padding:10px 12px;gap:8px}header .btn{padding:8px 12px;font-size:13.5px}#upd{display:none}
   .toolbar{padding:10px 12px;gap:8px}
@@ -128,7 +147,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
 </header>
 
 <div class="toolbar">
-  <div class="seg" role="tablist"><button class="on" data-view="board">Pipeline</button><button data-view="list">Lista</button></div>
+  <div class="seg" role="tablist"><button class="on" data-view="board">Pipeline</button><button data-view="list">Lista</button><button data-view="neg">Propostas</button></div>
   <input type="search" id="q" placeholder="Buscar nome, telefone, e-mail ou nota">
   <select id="fInt"><option value="">Todas as tipologias</option></select>
   <select id="fOrig"><option value="">Todas as origens</option></select>
@@ -139,6 +158,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
 <main>
   <div class="board" id="board"></div>
   <div class="list" id="list" hidden></div>
+  <div class="neg" id="neg" hidden></div>
 </main>
 
 <div class="ov" id="ov" hidden></div>
@@ -160,17 +180,35 @@ dialog h3{margin:0 0 12px;font-weight:500}
     <div class="f full" style="display:flex;gap:8px;justify-content:flex-end;flex-direction:row"><button type="button" class="btn btn-l" id="cancelNew">Cancelar</button><button class="btn btn-o">Salvar lead</button></div>
   </form>
 </dialog>
+<dialog id="dlgNeg">
+  <h3 id="negTitle">Registrar proposta</h3>
+  <form id="fNeg" class="grid">
+    <label class="f full" id="negLeadWrap"><span>Lead *</span><select name="lead_id" id="negLead"></select></label>
+    <label class="f"><span>Unidade</span><input name="unidade" placeholder="Ex.: 307" autocomplete="off"></label>
+    <label class="f"><span>Tipologia</span><select name="tipologia" class="selInt"></select></label>
+    <label class="f"><span>Valor de tabela</span><input name="valor_tabela" inputmode="numeric" placeholder="R$" autocomplete="off"></label>
+    <label class="f"><span>Valor proposto *</span><input name="valor_proposta" inputmode="numeric" placeholder="R$" autocomplete="off" required></label>
+    <label class="f"><span>Entrada / ato</span><input name="entrada" inputmode="numeric" placeholder="R$" autocomplete="off"></label>
+    <label class="f"><span>Validade da proposta</span><input name="validade" type="date"></label>
+    <label class="f full"><span>Status</span><select name="status" id="negStatus"></select></label>
+    <label class="f full"><span>Condição de pagamento</span><textarea name="condicao" placeholder="Ex.: Ato R$ 350 mil + 3 iniciais + 27 mensais; saldo no repasse"></textarea></label>
+    <label class="f full"><span>Observações</span><textarea name="observacoes" placeholder="Contraproposta do cliente, aprovação da incorporadora, próximos passos…"></textarea></label>
+    <p class="calc f full" id="negCalc"></p>
+    <p class="small f full" id="negErr" style="color:var(--red);margin:0"></p>
+    <div class="f full" style="display:flex;gap:8px;flex-direction:row;align-items:center"><button type="button" class="btn-del" id="negDel" hidden>Excluir proposta</button><span class="sp"></span><button type="button" class="btn btn-l" id="negCancel">Cancelar</button><button class="btn btn-o">Salvar proposta</button></div>
+  </form>
+</dialog>
 <div class="toast" id="toast"></div>
 
 <script>
 (function(){
 "use strict";
-var STAGES=[{id:"novo",label:"Novo lead",c:"#d2601a"},{id:"tentando_contato",label:"Tentando contato",c:"#c08a00"},{id:"consegui_falar",label:"Consegui falar",c:"#2c7bb6"},{id:"visita_marcada",label:"Marcou visita",c:"#6b4fbb"},{id:"visitou",label:"Visitou",c:"#8e44ad"},{id:"proposta",label:"Fez proposta",c:"#1a9a95"},{id:"venda",label:"Venda fechada",c:"#1d7a3e"},{id:"sem_interesse",label:"Sem interesse",c:"#64748b"},{id:"perdido",label:"Perdido",c:"#8a8178"}];
+var STAGES=[{id:"novo",label:"Novo lead",c:"#d2601a"},{id:"tentando_contato",label:"Tentando contato",c:"#c08a00"},{id:"consegui_falar",label:"Consegui falar",c:"#2c7bb6"},{id:"visita_marcada",label:"Marcou visita",c:"#6b4fbb"},{id:"visitou",label:"Visitou",c:"#8e44ad"},{id:"negociacao",label:"Negociação",c:"#d35400"},{id:"proposta",label:"Fez proposta",c:"#1a9a95"},{id:"venda",label:"Venda fechada",c:"#1d7a3e"},{id:"sem_interesse",label:"Sem interesse",c:"#64748b"},{id:"perdido",label:"Perdido",c:"#8a8178"}];
 var SMAP={};STAGES.forEach(function(s){SMAP[s.id]=s});
 var INTERESSES=["Studio 32m²","Studio ou 1Q 39m²","2 quartos 60m²","Garden","Ainda não sei"];
-var TIPOS={nota:["📝","Nota"],ligacao:["📞","Ligação"],whatsapp:["💬","WhatsApp"],email:["✉️","E-mail"],visita:["🏠","Visita"],sistema:["⚙️","Sistema"],etapa:["➜","Etapa"],meta:["📣","Meta Ads"]};
+var TIPOS={nota:["📝","Nota"],ligacao:["📞","Ligação"],whatsapp:["💬","WhatsApp"],email:["✉️","E-mail"],visita:["🏠","Visita"],sistema:["⚙️","Sistema"],etapa:["➜","Etapa"],meta:["📣","Meta Ads"],negociacao:["🤝","Negociação"]};
 var $=function(s,c){return(c||document).querySelector(s)},$$=function(s,c){return Array.prototype.slice.call((c||document).querySelectorAll(s))};
-var leads=[],view="board",current=null;
+var leads=[],view="board",current=null,negs=[],NEGST=[{id:"em_analise",label:"Em análise",c:"#c08a00"},{id:"contraproposta",label:"Contraproposta",c:"#2c7bb6"},{id:"aceita",label:"Aceita",c:"#1d7a3e"},{id:"recusada",label:"Recusada",c:"#b3261e"},{id:"expirada",label:"Expirada",c:"#8a8178"}],NMAP={},negEdit=null;NEGST.forEach(function(s){NMAP[s.id]=s});
 
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function toast(t){var e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(function(){e.classList.remove("on")},2200)}
@@ -216,6 +254,7 @@ function card(l){var tags="";
 function render(){kpis();var list=filtered();
   var origs={};leads.forEach(function(l){if(l.origem)origs[l.origem]=1});var fo=$("#fOrig"),cur=fo.value;
   fo.innerHTML='<option value="">Todas as origens</option>'+Object.keys(origs).sort().map(function(o){return'<option'+(o===cur?" selected":"")+'>'+esc(o)+'</option>'}).join("");
+  if(view==="neg")return renderNeg();
   if(view==="board"){
     $("#board").innerHTML=STAGES.map(function(s){var ls=list.filter(function(l){return l.stage===s.id});
       var sum=ls.reduce(function(a,l){return a+(Number(l.valor)||0)},0);
@@ -226,7 +265,7 @@ function render(){kpis();var list=filtered();
   }
   if(!leads.length&&view==="board")$("#board").insertAdjacentHTML("afterbegin",'')}
 
-function load(){return api("/api/leads").then(function(d){leads=d.leads;render();$("#upd").textContent="Atualizado "+new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}).catch(function(e){toast(e.message)})}
+function load(){return Promise.all([api("/api/leads"),api("/api/negociacoes").catch(function(){return{negociacoes:[]}})]).then(function(rs){var d=rs[0];negs=rs[1].negociacoes||[];leads=d.leads;render();$("#upd").textContent="Atualizado "+new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})}).catch(function(e){toast(e.message)})}
 
 /* Drag and drop */
 var dragId=null;
@@ -268,6 +307,9 @@ function drawer(){var l=current,s=SMAP[l.stage]||{};
      '<label class="f full"><span>Observações</span><textarea name="observacoes">'+esc(l.observacoes||"")+'</textarea></label>'+
     '</form>'+
     (l.utm_source||l.cidade?'<div class="small">'+[l.utm_source&&("Campanha: "+[l.utm_source,l.utm_medium,l.utm_campaign].filter(Boolean).join(" / ")),l.cidade&&("Local: "+l.cidade)].filter(Boolean).map(esc).join(" · ")+'</div>':'')+
+    '<div class="sec">Propostas</div>'+
+    '<div class="neg-list">'+((l.negociacoes||[]).map(negItem).join("")||'<div class="small">Nenhuma proposta registrada.</div>')+'</div>'+
+    '<div class="neg-new"><button class="btn btn-l" id="negAdd">🤝 Registrar proposta</button></div>'+
     '<div class="sec">Registrar atividade</div>'+
     '<div class="note-new"><div class="row"><select id="nTipo"><option value="nota">📝 Nota</option><option value="ligacao">📞 Ligação</option><option value="whatsapp">💬 WhatsApp</option><option value="email">✉️ E-mail</option><option value="visita">🏠 Visita</option></select><span class="sp"></span><button class="btn btn-o" id="nAdd">Adicionar</button></div><textarea id="nTexto" placeholder="O que aconteceu? Ex.: Liguei, pediu a tabela do studio por e-mail."></textarea></div>'+
     '<div class="sec">Histórico</div><ul class="tl">'+(tl||'<li><i>·</i><div class="small">Sem atividades.</div></li>')+'</ul>'+
@@ -282,13 +324,71 @@ $("#drawer").addEventListener("click",function(e){
   if(b.id==="dSave"){var f=$("#fLead"),body={};$$("input,select,textarea",f).forEach(function(i){body[i.name]=i.value});
     if(body.visita_em)body.visita_em=new Date(body.visita_em).toISOString();
     api("/api/leads/"+current.id,{method:"PATCH",body:body}).then(function(d){syncLead(d);toast("Dados salvos")}).catch(function(err){toast(err.message)});return}
+  if(b.id==="negAdd")return openNeg(null,current.id);
   if(b.id==="nAdd"){var t=$("#nTexto").value.trim();if(!t){$("#nTexto").focus();return}
     api("/api/leads/"+current.id+"/notas",{method:"POST",body:{tipo:$("#nTipo").value,texto:t}}).then(function(d){syncLead(d);toast("Atividade registrada")}).catch(function(err){toast(err.message)});return}
   if(b.id==="dDel"&&confirm("Excluir "+current.nome+" e todo o histórico? Não dá para desfazer.")){var id=current.id;
     api("/api/leads/"+id,{method:"DELETE"}).then(function(){leads=leads.filter(function(x){return x.id!==id});closeLead();render();toast("Lead excluído")}).catch(function(err){toast(err.message)})}
 });
+$("#drawer").addEventListener("click",function(e){var it=e.target.closest(".neg-item");if(it){var n=(current.negociacoes||[]).find(function(x){return String(x.id)===it.dataset.neg});if(n)openNeg(n,current.id)}});
 $("#ov").addEventListener("click",closeLead);
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!$("#drawer").hidden)closeLead()});
+
+/* Negociação */
+function money(v){if(v===""||v==null)return null;var n=Number(String(v).replace(/[^\d,.-]/g,"").replace(/\./g,"").replace(",","."));return isNaN(n)?null:n}
+function pct(n){return n.valor_tabela&&n.valor_proposta?Math.round((1-n.valor_proposta/n.valor_tabela)*1000)/10:null}
+function descTag(n){var d=pct(n);if(d==null)return"";return'<span class="desc'+(d<=0?" zero":"")+'">'+(d<=0?"sem desconto":"−"+d.toLocaleString("pt-BR")+"%")+'</span>'}
+function vencida(n){return n.validade&&(n.status==="em_analise"||n.status==="contraproposta")&&new Date(n.validade+"T23:59:59")<new Date()}
+function negItem(n){var s=NMAP[n.status]||{};
+  return'<div class="neg-item" data-neg="'+n.id+'"><div class="top"><span class="stg" style="--c:'+s.c+'">'+esc(s.label||n.status)+'</span><b>'+brl(n.valor_proposta)+'</b>'+descTag(n)+'</div>'+
+    '<div class="small">'+[n.unidade&&("Unidade "+esc(n.unidade)),n.tipologia&&esc(n.tipologia),n.valor_tabela&&("Tabela "+brl(n.valor_tabela)),n.entrada&&("Entrada "+brl(n.entrada)),n.validade&&('<span class="'+(vencida(n)?"venc":"")+'">Validade '+dt(n.validade+"T12:00:00",false)+'</span>')].filter(Boolean).join(" · ")+'</div>'+
+    (n.condicao?'<div class="small">'+esc(n.condicao)+'</div>':'')+'</div>'}
+function ncard(n){
+  return'<div class="ncard" data-neg="'+n.id+'"><div class="nm">'+esc(n.nome)+'</div>'+
+    '<div class="meta">'+[n.unidade&&("Unidade "+esc(n.unidade)),esc(n.tipologia||n.interesse||"")].filter(Boolean).join(" · ")+'</div>'+
+    '<div class="vals"><span class="vp">'+brl(n.valor_proposta)+'</span>'+(n.valor_tabela&&n.valor_tabela!==n.valor_proposta?'<span class="vt">'+brl(n.valor_tabela)+'</span>':'')+descTag(n)+'</div>'+
+    (n.validade?'<div class="meta '+(vencida(n)?"venc":"")+'">'+(vencida(n)?"Vencida em ":"Válida até ")+dt(n.validade+"T12:00:00",false)+'</div>':'')+
+    '<div class="meta">Atualizada há '+ago(n.updated_at)+'</div></div>'}
+function renderNeg(){
+  var q=$("#q").value.trim().toLowerCase(),fi=$("#fInt").value;
+  var list=negs.filter(function(n){if(fi&&(n.tipologia||n.interesse)!==fi)return false;return!q||[n.nome,n.email,n.unidade,n.condicao,n.observacoes].join(" ").toLowerCase().indexOf(q)>-1});
+  var abertas=negs.filter(function(n){return n.status==="em_analise"||n.status==="contraproposta"});
+  var aceitas=negs.filter(function(n){return n.status==="aceita"});
+  var soma=function(a){return a.reduce(function(t,n){return t+(Number(n.valor_proposta)||0)},0)};
+  var ds=negs.map(pct).filter(function(d){return d!=null});var dm=ds.length?Math.round(ds.reduce(function(a,b){return a+b},0)/ds.length*10)/10:null;
+  var fech=negs.filter(function(n){return n.status!=="em_analise"&&n.status!=="contraproposta"}).length;
+  $("#kpis").innerHTML=[["Em negociação",abertas.length+(abertas.length?" · "+brl(soma(abertas)):"")],["Aceitas",aceitas.length+(aceitas.length?" · "+brl(soma(aceitas)):"")],["Vencidas",abertas.filter(vencida).length],["Desconto médio",dm==null?"—":dm.toLocaleString("pt-BR")+"%"],["Taxa de aceite",fech?Math.round(aceitas.length/fech*100)+"%":"—"]]
+    .map(function(k){return'<div class="kpi"><b>'+k[1]+'</b><span>'+k[0]+'</span></div>'}).join("");
+  $("#neg").innerHTML=NEGST.map(function(s){var ls=list.filter(function(n){return n.status===s.id});var sum=soma(ls);
+    return'<section class="col" style="--c:'+s.c+'"><div class="col-h"><b>'+s.label+'</b><span class="n">'+ls.length+'</span>'+(sum?'<span class="sum">'+brl(sum)+'</span>':'')+(s.id==="em_analise"?'<button class="col-add" id="negNew" title="Registrar proposta" aria-label="Registrar proposta">+</button>':'')+'</div><div class="cards">'+ls.map(ncard).join("")+'</div></section>'}).join("")+
+    (negs.length?'':'<div class="empty" style="align-self:center">Nenhuma proposta ainda. Abra um lead e clique em “Registrar proposta”, ou use o + em “Em análise”.</div>')}
+$("#neg").addEventListener("click",function(e){if(e.target.closest("#negNew"))return openNeg(null,null);var c=e.target.closest(".ncard");if(c){var n=negs.find(function(x){return String(x.id)===c.dataset.neg});if(n)openNeg(n,n.lead_id)}});
+$("#negStatus").innerHTML=NEGST.map(function(s){return'<option value="'+s.id+'">'+s.label+'</option>'}).join("");
+function fmtMoneyInput(v){return v==null||v===""?"":Number(v).toLocaleString("pt-BR")}
+function negCalc(){var f=$("#fNeg"),t=money(f.valor_tabela.value),p=money(f.valor_proposta.value),e=money(f.entrada.value),out=[];
+  if(t&&p){var d=Math.round((1-p/t)*1000)/10;out.push(d>0?"Desconto de "+d.toLocaleString("pt-BR")+"% ("+brl(t-p)+")":d<0?"Acima da tabela em "+(-d).toLocaleString("pt-BR")+"%":"Sem desconto")}
+  if(p&&e)out.push("Entrada = "+(Math.round(e/p*1000)/10).toLocaleString("pt-BR")+"% do valor");$("#negCalc").textContent=out.join(" · ")}
+["valor_tabela","valor_proposta","entrada"].forEach(function(k){$("#fNeg [name="+k+"]").addEventListener("input",negCalc)});
+function openNeg(n,leadId){negEdit=n;var f=$("#fNeg");f.reset();$("#negErr").textContent="";
+  $("#negTitle").textContent=n?"Editar proposta":"Registrar proposta";$("#negDel").hidden=!n;
+  var lw=$("#negLeadWrap");lw.hidden=!!leadId;
+  if(!leadId)$("#negLead").innerHTML='<option value="">Selecione o lead</option>'+leads.slice().sort(function(a,b){return String(a.nome).localeCompare(String(b.nome))}).map(function(l){return'<option value="'+l.id+'">'+esc(l.nome)+' · '+esc(fmtTel(l.telefone))+'</option>'}).join("");
+  f.dataset.lead=leadId||"";
+  var l=leadId&&(leads.find(function(x){return x.id===leadId})||current)||{};
+  if(n){f.unidade.value=n.unidade||"";f.tipologia.value=n.tipologia||"";f.valor_tabela.value=fmtMoneyInput(n.valor_tabela);f.valor_proposta.value=fmtMoneyInput(n.valor_proposta);f.entrada.value=fmtMoneyInput(n.entrada);f.validade.value=n.validade||"";f.status.value=n.status;f.condicao.value=n.condicao||"";f.observacoes.value=n.observacoes||""}
+  else{f.unidade.value=l.unidade||"";f.tipologia.value=l.interesse||"";f.status.value="em_analise"}
+  negCalc();$("#dlgNeg").showModal();setTimeout(function(){(leadId?f.valor_proposta:$("#negLead")).focus()},30)}
+$("#negCancel").onclick=function(){$("#dlgNeg").close()};
+function afterNeg(d,msg){$("#dlgNeg").close();toast(msg);if(d.lead&&current&&current.id===d.lead.id)syncLead(d);load()}
+$("#fNeg").addEventListener("submit",function(e){e.preventDefault();var f=e.target,body={};
+  ["unidade","tipologia","valor_tabela","valor_proposta","entrada","validade","status","condicao","observacoes"].forEach(function(k){body[k]=f[k].value});
+  if(money(body.valor_proposta)==null){$("#negErr").textContent="Informe o valor proposto.";f.valor_proposta.focus();return}
+  var leadId=Number(f.dataset.lead||$("#negLead").value);if(!negEdit&&!leadId){$("#negErr").textContent="Selecione o lead.";return}
+  if(negEdit&&body.status==="aceita"&&negEdit.status!=="aceita"){var l=leads.find(function(x){return x.id===negEdit.lead_id})||{};
+    if(l.stage!=="venda"&&confirm("Proposta aceita! Marcar o lead como “Venda fechada” com valor de "+brl(money(body.valor_proposta))+"?"))body.fechar_venda=true}
+  var req=negEdit?api("/api/negociacoes/"+negEdit.id,{method:"PATCH",body:body}):api("/api/leads/"+leadId+"/negociacoes",{method:"POST",body:body});
+  req.then(function(d){afterNeg(d,negEdit?"Proposta atualizada":"Proposta registrada")}).catch(function(err){$("#negErr").textContent=err.message})});
+$("#negDel").onclick=function(){if(!negEdit||!confirm("Excluir esta proposta?"))return;api("/api/negociacoes/"+negEdit.id,{method:"DELETE"}).then(function(d){afterNeg(d,"Proposta excluída")}).catch(function(err){$("#negErr").textContent=err.message})};
 
 /* Novo lead */
 $("#newStage").innerHTML=STAGES.map(function(s){return'<option value="'+s.id+'">'+s.label+'</option>'}).join("");
@@ -302,11 +402,11 @@ $("#fNew").addEventListener("submit",function(e){e.preventDefault();var body={ma
   api("/api/leads",{method:"POST",body:body}).then(function(d){$("#dlgNew").close();toast(d.duplicado?"Esse telefone já estava no CRM: abri o lead existente":"Lead adicionado");load().then(function(){openLead(d.id)})}).catch(function(err){$("#newErr").textContent=err.message})});
 
 /* Filtros e visão */
-$$(".seg button").forEach(function(b){b.onclick=function(){$$(".seg button").forEach(function(x){x.classList.toggle("on",x===b)});view=b.dataset.view;$("#board").hidden=view!=="board";$("#list").hidden=view!=="list";render()}});
+$$(".seg button").forEach(function(b){b.onclick=function(){$$(".seg button").forEach(function(x){x.classList.toggle("on",x===b)});view=b.dataset.view;$("#board").hidden=view!=="board";$("#list").hidden=view!=="list";$("#neg").hidden=view!=="neg";render()}});
 var tq;$("#q").addEventListener("input",function(){clearTimeout(tq);tq=setTimeout(render,200)});
 ["#fInt","#fOrig","#fObj"].forEach(function(s){$(s).onchange=render});
 $("#reload").onclick=load;
-setInterval(function(){if($("#drawer").hidden&&!$("#dlgNew").open)load()},60000);
+setInterval(function(){if($("#drawer").hidden&&!$("#dlgNew").open&&!$("#dlgNeg").open)load()},60000);
 load();
 })();
 </script>

@@ -22,11 +22,11 @@ const MIN_RETRY_MS = 10 * 60 * 1000; // não consulta a API mais que 1x a cada 1
 export function googleEnabled(env) {
   return !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_REFRESH_TOKEN && customerId(env));
 }
-const customerId = (env) => String(env.GOOGLE_ADS_CUSTOMER_ID || "").replace(/\D/g, "");
+export const customerId = (env) => String(env.GOOGLE_ADS_CUSTOMER_ID || "").replace(/\D/g, "");
 
 /* ---------- OAuth ---------- */
 let tokenCache = null;
-async function accessToken(env) {
+export async function accessToken(env) {
   if (tokenCache && tokenCache.exp > Date.now() + 60000) return tokenCache.token;
   const r = await fetch(env.GOOGLE_OAUTH_URL || "https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -200,7 +200,7 @@ export async function enviarEtapaGoogle(env, lead, nomeConversao, opts = {}) {
 }
 
 /* ---------- Relatório de campanhas (Google Ads API, somente leitura) ---------- */
-async function gaql(env, query) {
+export async function gaql(env, query) {
   const version = env.GOOGLE_ADS_API_VERSION || "v26";
   const base = env.GOOGLE_ADS_URL || "https://googleads.googleapis.com";
   const headers = { authorization: "Bearer " + (await accessToken(env)), "content-type": "application/json" };
@@ -319,4 +319,28 @@ export async function analiseCampanha(env, campanhaId, dias = 30) {
     }
   } catch (err) { out.nomes_locais = { erro: err.message }; }
   return out;
+}
+
+/* ---------- Alterações em campanhas (mutate) ---------- */
+// detalhes do erro do Google Ads (googleAdsFailure) em texto
+export function erroGoogleAds(d, status) {
+  const e = Array.isArray(d) ? d[0] : d;
+  const base = (e && e.error && e.error.message) || `HTTP ${status}`;
+  const det = [];
+  const walk = (x) => { if (!x || typeof x !== "object") return; for (const [k, v] of Object.entries(x)) {
+    if (typeof v === "string" && /^(message|reason)$/i.test(k) && v !== base) det.push(v); else walk(v); } };
+  walk(e && e.error && e.error.details);
+  return (base + (det.length ? " · " + [...new Set(det)].slice(0, 4).join(" · ") : "")).slice(0, 500);
+}
+export async function mutate(env, servico, operations, validateOnly = false) {
+  const version = env.GOOGLE_ADS_API_VERSION || "v26";
+  const base = env.GOOGLE_ADS_URL || "https://googleads.googleapis.com";
+  const headers = { authorization: "Bearer " + (await accessToken(env)), "content-type": "application/json" };
+  if (env.GOOGLE_ADS_LOGIN_CUSTOMER_ID) headers["login-customer-id"] = String(env.GOOGLE_ADS_LOGIN_CUSTOMER_ID).replace(/\D/g, "");
+  const r = await fetch(`${base}/${version}/customers/${customerId(env)}/${servico}:mutate`, {
+    method: "POST", headers, body: JSON.stringify({ operations, validateOnly })
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(erroGoogleAds(d, r.status));
+  return d;
 }

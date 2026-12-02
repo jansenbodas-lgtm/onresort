@@ -5,6 +5,7 @@
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
+import { listarSugestoes, criarSugestao, aplicarSugestao, recusarSugestao } from "./sugestoes.js";
 import { enviarEtapaGoogle, googleEnabled, buscarConversoes, relatorioGoogle, analiseCampanha } from "./google.js";
 
 export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "negociacao", "proposta", "venda", "sem_interesse", "perdido"];
@@ -665,6 +666,20 @@ async function handleApi(request, env, url, ctx) {
   if (parts[0] === "migrar" && m === "POST") return migrar(env);
   if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
   if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
+  if (parts[0] === "google" && parts[1] === "sugestoes") {
+    if (!googleEnabled(env)) return json({ ok: false, error: "Google Ads não configurado no Worker crm." });
+    try {
+      if (parts.length === 2 && m === "GET") return json(await listarSugestoes(env));
+      if (parts.length === 2 && m === "POST") return json(await criarSugestao(env, await readBody(request)), 201);
+      const sid = Number(parts[2]);
+      if (!Number.isInteger(sid) || sid <= 0) return json({ ok: false, error: "ID inválido." }, 400);
+      if (parts[3] === "aplicar" && m === "POST") { const b = await readBody(request); return json(await aplicarSugestao(env, sid, b.itens)); }
+      if (parts[3] === "recusar" && m === "POST") return json(await recusarSugestao(env, sid));
+      return json({ ok: false, error: "Método não permitido." }, 405);
+    } catch (err) {
+      return json({ ok: false, error: err.message }, 400);
+    }
+  }
   if (parts[0] === "google" && parts[1] === "analise" && m === "GET") {
     if (!googleEnabled(env)) return json({ ok: false, error: "Google Ads não configurado no Worker crm." });
     const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias") || "30", 10) || 30, 1), 90);

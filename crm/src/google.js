@@ -33,9 +33,9 @@ async function accessToken(env) {
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "refresh_token",
-      client_id: env.GOOGLE_CLIENT_ID,
-      client_secret: env.GOOGLE_CLIENT_SECRET,
-      refresh_token: env.GOOGLE_REFRESH_TOKEN
+      client_id: String(env.GOOGLE_CLIENT_ID).trim(),
+      client_secret: String(env.GOOGLE_CLIENT_SECRET).trim(),
+      refresh_token: String(env.GOOGLE_REFRESH_TOKEN).trim()
     })
   });
   const d = await r.json().catch(() => ({}));

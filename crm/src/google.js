@@ -187,7 +187,15 @@ export async function enviarEtapaGoogle(env, lead, nomeConversao, opts = {}) {
     body: JSON.stringify(body)
   });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) return { ok: false, nome, error: (d.error && d.error.message) || `HTTP ${r.status}` };
+  if (!r.ok) {
+    // junta os motivos detalhados que o Google devolve (ex.: conversão criada há pouco tempo)
+    const det = [];
+    const walk = (x) => { if (!x || typeof x !== "object") return; for (const [k, v] of Object.entries(x)) {
+      if (typeof v === "string" && /reason|message|errorCode|description/i.test(k) && v !== (d.error && d.error.message)) det.push(v); else walk(v); } };
+    walk(d.error && d.error.details);
+    const msg = ((d.error && d.error.message) || `HTTP ${r.status}`) + (det.length ? " · " + [...new Set(det)].slice(0, 4).join(" · ") : "");
+    return { ok: false, nome, error: msg.slice(0, 400) };
+  }
   return { ok: true, nome, requestId: d.requestId };
 }
 

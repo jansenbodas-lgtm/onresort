@@ -96,7 +96,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .tl i{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:13px;background:var(--stone)}
 .tl .t{font-size:12px;color:var(--ink2)}
 .tl .tx{white-space:pre-line}
-.tl li.sistema .tx,.tl li.etapa .tx,.tl li.meta .tx{color:var(--ink2);font-size:13.5px}
+.tl li.sistema .tx,.tl li.etapa .tx,.tl li.meta .tx,.tl li.google .tx{color:var(--ink2);font-size:13.5px}
 .df{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center}
 .small{font-size:12.5px;color:var(--ink2)}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--brown);color:#fff;padding:10px 18px;border-radius:999px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:40}
@@ -189,7 +189,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
     <p class="small">Envie um POST com JSON para <b>https://crm.lancamentobarra.com.br/api/leads</b>:</p>
     <div class="code">{ "empreendimento": "codigo-do-empreendimento", "nome": "...", "telefone": "...", "email": "...", "interesse": "...", "origem": "...", "event_id": "...", "fbp": "...", "fbc": "...", "utm_source": "...", "gclid": "..." }</div>
   </details>
-  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px"><button class="btn btn-l" id="migrarBtn" title="Copia leads e histórico dos CRMs separados de cada empreendimento. Pode repetir sem duplicar.">Importar leads dos CRMs antigos</button><span class="small" id="migrarRes"></span><span class="sp" style="flex:1"></span><button class="btn btn-l" id="empClose">Fechar</button></div>
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px"><button class="btn btn-l" id="googleBtn" title="Confere a conexão com o Google Ads e as ações de conversão CRM_*">Testar conexão com o Google Ads</button><button class="btn btn-l" id="migrarBtn" title="Copia leads e histórico dos CRMs separados de cada empreendimento. Pode repetir sem duplicar.">Importar leads dos CRMs antigos</button><span class="small" id="migrarRes"></span><span class="sp" style="flex:1"></span><button class="btn btn-l" id="empClose">Fechar</button></div>
 </dialog>
 <div class="toast" id="toast"></div>
 
@@ -200,7 +200,7 @@ var STAGES=[{id:"novo",label:"Novo lead",c:"#d2601a"},{id:"tentando_contato",lab
 var SMAP={};STAGES.forEach(function(s){SMAP[s.id]=s});
 var EMPS=[],EMAP={};
 var LS_EMP="crm_emp";
-var TIPOS={nota:["📝","Nota"],ligacao:["📞","Ligação"],whatsapp:["💬","WhatsApp"],email:["✉️","E-mail"],visita:["🏠","Visita"],sistema:["⚙️","Sistema"],etapa:["➜","Etapa"],meta:["📣","Meta Ads"]};
+var TIPOS={nota:["📝","Nota"],ligacao:["📞","Ligação"],whatsapp:["💬","WhatsApp"],email:["✉️","E-mail"],visita:["🏠","Visita"],sistema:["⚙️","Sistema"],etapa:["➜","Etapa"],meta:["📣","Meta Ads"],google:["🔎","Google Ads"]};
 var $=function(s,c){return(c||document).querySelector(s)},$$=function(s,c){return Array.prototype.slice.call((c||document).querySelectorAll(s))};
 var leads=[],view="board",current=null;
 function empAtual(){return $("#fEmp").value}
@@ -361,6 +361,8 @@ $("#fEmp").onchange=function(){try{localStorage.setItem(LS_EMP,empAtual())}catch
 function empRows(){$("#empRows").innerHTML=EMPS.map(function(e){return'<tr data-slug="'+esc(e.slug)+'"><td><input type="color" name="cor" value="'+esc(e.cor||"#999999")+'"></td><td><input type="text" name="nome" value="'+esc(e.nome)+'"></td><td class="emp-slug">'+esc(e.slug)+'</td><td><input type="text" name="meta_pixel_id" value="'+esc(e.meta_pixel_id||"")+'" placeholder="ID do pixel"></td><td><input type="text" name="site_url" value="'+esc(e.site_url||"")+'" placeholder="https://..."></td><td><input type="checkbox" name="ativo"'+(e.ativo?" checked":"")+'></td><td><button class="btn btn-l" data-save="'+esc(e.slug)+'">Salvar</button></td></tr>'}).join("")}
 $("#empBtn").onclick=function(){empRows();$("#dlgEmp").showModal()};
 $("#empClose").onclick=function(){$("#dlgEmp").close()};
+$("#googleBtn").onclick=function(){var b=this;b.disabled=true;$("#migrarRes").textContent="Conectando ao Google Ads…";
+  api("/api/google/teste").then(function(d){$("#migrarRes").innerHTML="✓ Conectado à conta "+esc(d.conta)+". "+d.etapas.map(function(e){return(e.encontrada?"✓ ":"✗ ")+esc(e.conversao)}).join(" · ")+(d.etapas.some(function(e){return!e.encontrada})?" — as marcadas com ✗ não existem no Google Ads (Metas → Conversões).":"")}).catch(function(err){$("#migrarRes").textContent="Erro: "+err.message}).then(function(){b.disabled=false})};
 $("#migrarBtn").onclick=function(){var b=this;b.disabled=true;$("#migrarRes").textContent="Importando…";
   api("/api/migrar",{method:"POST",body:{}}).then(function(d){$("#migrarRes").textContent=d.relatorio.map(function(r){return r.empreendimento+": "+(r.status||(r.importados+" importado(s)"+(r.ja_existiam?", "+r.ja_existiam+" já existiam":"")))}).join(" · ");return load()}).then(empRows).catch(function(err){$("#migrarRes").textContent="Erro: "+err.message}).then(function(){b.disabled=false})};
 $("#empRows").addEventListener("click",function(e){var b=e.target.closest("[data-save]");if(!b)return;var tr=b.closest("tr"),body={};

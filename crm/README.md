@@ -8,7 +8,10 @@ Um só CRM para os leads de todos os empreendimentos (ON Resort, Swell, Coupé, 
 - **Empreendimentos:** botão no topo para cadastrar, renomear, escolher cor, pixel da Meta, site e ativar/desativar. Empreendimento desconhecido enviado por uma landing é criado automaticamente.
 - **Importar leads dos CRMs antigos:** botão na tela de Empreendimentos. Copia leads e histórico dos bancos `onresort-crm`, `swell-crm`, `coupe-crm` e `aulateste2-crm`. Pode repetir sem duplicar (cada lead antigo fica marcado).
 - **Meta:** evento padrão Lead + eventos personalizados por etapa (`CRM_*`), usando o **pixel de cada empreendimento** e o token do Secret `Apimeta`. Empreendimento sem pixel não envia eventos.
-- **Google Ads:** "CSV Google Ads" exporta conversões off-line (gclid) do empreendimento selecionado.
+- **Google Ads (automático):** quando um lead que veio de anúncio do Google (gclid/gbraid) muda para Consegui falar, Marcou visita, Visitou, Fez proposta ou Venda fechada, o CRM envia a conversão `CRM_*` correspondente pela **Data Manager API** para a conta 522-172-9215 (com valor em proposta/venda e e-mail/telefone com hash). Os IDs das ações são descobertos pela Google Ads API. Cada envio fica no histórico (🔎 Google Ads). O botão **"Testar conexão com o Google Ads"** (tela de Empreendimentos) confere a conexão e quais ações existem.
+  - Secrets: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`. Variável `GOOGLE_ADS_CUSTOMER_ID` no `wrangler.jsonc`.
+  - O projeto do Google Cloud precisa do nível de acesso **Explorer** na Google Ads API (para descobrir os IDs). Alternativa: Secret/variável `GOOGLE_CONVERSOES` = `CRM_MarcouVisita=123,CRM_VendaFechada=456`.
+- **CSV Google Ads:** exporta as mesmas conversões off-line para upload manual, se preferir.
 
 ## Deploy (Workers Builds)
 1. Cloudflare → Workers & Pages → **Create → Import a repository** → este repositório.

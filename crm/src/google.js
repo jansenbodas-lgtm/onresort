@@ -1,0 +1,192 @@
+// Envio das etapas do CRM para o Google Ads como conversões off-line (Data Manager API).
+//
+// Como funciona:
+// - Só leads que vieram de anúncio do Google (com gclid) e com até 90 dias.
+// - O nome da etapa (ex.: CRM_MarcouVisita) é a ação de conversão criada no Google Ads
+//   (Metas > Conversões, tipo "Importação de cliques"). O ID numérico de cada ação é
+//   descoberto sozinho pela Google Ads API e guardado no banco.
+// - E-mail e telefone vão com hash SHA-256 (conversões otimizadas para leads).
+//
+// Secrets (Workers > crm > Settings > Variables and Secrets):
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN
+// Variáveis (wrangler.jsonc): GOOGLE_ADS_CUSTOMER_ID (10 dígitos)
+// Opcionais: GOOGLE_ADS_LOGIN_CUSTOMER_ID (se a conta é acessada por uma MCC),
+//   GOOGLE_ADS_API_VERSION (padrão v26), GOOGLE_CONVERSOES ("CRM_Visitou=123,CRM_VendaFechada=456"
+//   para informar IDs manualmente), GOOGLE_VALIDATE_ONLY ("1" testa sem registrar).
+//   GOOGLE_OAUTH_URL / GOOGLE_DM_URL / GOOGLE_ADS_URL só para testes locais.
+
+const MAX_DIAS_GCLID = 90;
+const REFRESH_IDS_MS = 6 * 60 * 60 * 1000; // revalida os IDs das conversões a cada 6 h
+const MIN_RETRY_MS = 10 * 60 * 1000; // não consulta a API mais que 1x a cada 10 min por falta de ID
+
+export function googleEnabled(env) {
+  return !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && env.GOOGLE_REFRESH_TOKEN && customerId(env));
+}
+const customerId = (env) => String(env.GOOGLE_ADS_CUSTOMER_ID || "").replace(/\D/g, "");
+
+/* ---------- OAuth ---------- */
+let tokenCache = null;
+async function accessToken(env) {
+  if (tokenCache && tokenCache.exp > Date.now() + 60000) return tokenCache.token;
+  const r = await fetch(env.GOOGLE_OAUTH_URL || "https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      refresh_token: env.GOOGLE_REFRESH_TOKEN
+    })
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.access_token) throw new Error("autorização do Google recusada: " + (d.error_description || d.error || r.status));
+  tokenCache = { token: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 };
+  return tokenCache.token;
+}
+
+/* ---------- IDs das ações de conversão ---------- */
+async function getConfig(db, chave) {
+  await db.prepare("CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT, atualizado_em INTEGER)").run();
+  const row = await db.prepare("SELECT valor, atualizado_em FROM config WHERE chave = ?").bind(chave).first();
+  return row ? { valor: JSON.parse(row.valor || "null"), em: row.atualizado_em } : null;
+}
+async function setConfig(db, chave, valor) {
+  await db.prepare("INSERT INTO config (chave, valor, atualizado_em) VALUES (?, ?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em")
+    .bind(chave, JSON.stringify(valor), Date.now()).run();
+}
+function idsManuais(env) {
+  const out = {};
+  String(env.GOOGLE_CONVERSOES || "").split(/[,;\n]/).forEach((p) => {
+    const [k, v] = p.split("=").map((s) => (s || "").trim());
+    if (k && /^\d+$/.test(v || "")) out[k] = v;
+  });
+  return out;
+}
+export async function buscarConversoes(env) {
+  const version = env.GOOGLE_ADS_API_VERSION || "v26";
+  const base = env.GOOGLE_ADS_URL || "https://googleads.googleapis.com";
+  const headers = { authorization: "Bearer " + (await accessToken(env)), "content-type": "application/json" };
+  if (env.GOOGLE_ADS_LOGIN_CUSTOMER_ID) headers["login-customer-id"] = String(env.GOOGLE_ADS_LOGIN_CUSTOMER_ID).replace(/\D/g, "");
+  const r = await fetch(`${base}/${version}/customers/${customerId(env)}/googleAds:search`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      query: "SELECT conversion_action.id, conversion_action.name, conversion_action.type, conversion_action.status FROM conversion_action WHERE conversion_action.status = 'ENABLED'"
+    })
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = Array.isArray(d) ? d[0] : d;
+    throw new Error("Google Ads API: " + ((e && e.error && e.error.message) || r.status));
+  }
+  const map = {};
+  (d.results || []).forEach((x) => {
+    const ca = x.conversionAction || {};
+    if (ca.name && ca.id) map[ca.name.trim()] = { id: String(ca.id), tipo: ca.type };
+  });
+  return map;
+}
+async function idDaConversao(env, nome) {
+  const manual = idsManuais(env)[nome];
+  if (manual) return manual;
+  const cache = await getConfig(env.DB, "google_conversoes");
+  const fresco = cache && Date.now() - cache.em < REFRESH_IDS_MS;
+  if (cache && cache.valor && cache.valor[nome] && fresco) return cache.valor[nome].id;
+  if (cache && cache.valor && !cache.valor[nome] && Date.now() - cache.em < MIN_RETRY_MS) return null;
+  try {
+    const map = await buscarConversoes(env);
+    await setConfig(env.DB, "google_conversoes", map);
+    return map[nome] ? map[nome].id : null;
+  } catch (err) {
+    if (cache && cache.valor && cache.valor[nome]) return cache.valor[nome].id; // usa o último conhecido
+    throw err;
+  }
+}
+
+/* ---------- Dados do cliente (hash) ---------- */
+const enc = new TextEncoder();
+async function sha256hex(v) {
+  const buf = await crypto.subtle.digest("SHA-256", enc.encode(v));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function normEmail(e) {
+  let s = String(e || "").replace(/\s+/g, "").toLowerCase();
+  const i = s.lastIndexOf("@");
+  if (i < 1) return "";
+  let local = s.slice(0, i);
+  const dom = s.slice(i + 1);
+  if (dom === "gmail.com" || dom === "googlemail.com") local = local.split("+")[0].replace(/\./g, "");
+  return local + "@" + dom;
+}
+function normFone(t) {
+  let d = String(t || "").replace(/\D/g, "");
+  if (d.length === 10 || d.length === 11) d = "55" + d;
+  return d.length >= 12 ? "+" + d : "";
+}
+function gbraidDaPagina(pagina) {
+  try {
+    const u = new URL(pagina);
+    return { gbraid: u.searchParams.get("gbraid") || null, wbraid: u.searchParams.get("wbraid") || null };
+  } catch { return {}; }
+}
+function dataISO(iso) {
+  const d = iso ? new Date(iso) : new Date();
+  return (isNaN(d) ? new Date() : d).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/**
+ * Envia a conversão da etapa do lead. Retorna { ok, skipped?, motivo?, nome, requestId?, error? }.
+ */
+export async function enviarEtapaGoogle(env, lead, nomeConversao, opts = {}) {
+  const nome = nomeConversao;
+  if (!googleEnabled(env)) return { ok: false, skipped: true, nome, motivo: "Google Ads não configurado" };
+  const extras = gbraidDaPagina(lead.pagina);
+  const adIdentifiers = {};
+  if (lead.gclid) adIdentifiers.gclid = lead.gclid;
+  else if (extras.gbraid) adIdentifiers.gbraid = extras.gbraid;
+  else if (extras.wbraid) adIdentifiers.wbraid = extras.wbraid;
+  if (!Object.keys(adIdentifiers).length) return { ok: false, skipped: true, nome, motivo: "lead não veio de anúncio do Google" };
+  const idade = (Date.now() - new Date(lead.created_at).getTime()) / 86400000;
+  if (idade > MAX_DIAS_GCLID) return { ok: false, skipped: true, nome, motivo: "clique com mais de 90 dias" };
+
+  const conversionId = await idDaConversao(env, nome);
+  if (!conversionId) return { ok: false, skipped: true, nome, motivo: `ação de conversão "${nome}" não existe no Google Ads` };
+
+  const userIdentifiers = [];
+  const em = normEmail(lead.email);
+  if (em) userIdentifiers.push({ emailAddress: await sha256hex(em) });
+  const ph = normFone(lead.telefone_digitos || lead.telefone);
+  if (ph) userIdentifiers.push({ phoneNumber: await sha256hex(ph) });
+
+  const event = {
+    adIdentifiers,
+    eventTimestamp: dataISO(opts.quando),
+    transactionId: `crm-${lead.id}-${nome}`,
+    eventSource: "WEB"
+  };
+  if (opts.valor) { event.conversionValue = Number(opts.valor); event.currency = "BRL"; }
+  if (userIdentifiers.length) event.userData = { userIdentifiers };
+
+  const destination = {
+    operatingAccount: { accountType: "GOOGLE_ADS", accountId: customerId(env) },
+    productDestinationId: conversionId
+  };
+  if (env.GOOGLE_ADS_LOGIN_CUSTOMER_ID) {
+    destination.loginAccount = { accountType: "GOOGLE_ADS", accountId: String(env.GOOGLE_ADS_LOGIN_CUSTOMER_ID).replace(/\D/g, "") };
+  }
+  const body = {
+    destinations: [destination],
+    encoding: "HEX",
+    consent: { adUserData: "CONSENT_GRANTED", adPersonalization: "CONSENT_GRANTED" },
+    events: [event],
+    validateOnly: env.GOOGLE_VALIDATE_ONLY === "1"
+  };
+  const r = await fetch((env.GOOGLE_DM_URL || "https://datamanager.googleapis.com") + "/v1/events:ingest", {
+    method: "POST",
+    headers: { authorization: "Bearer " + (await accessToken(env)), "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) return { ok: false, nome, error: (d.error && d.error.message) || `HTTP ${r.status}` };
+  return { ok: true, nome, requestId: d.requestId };
+}

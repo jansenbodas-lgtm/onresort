@@ -5,6 +5,7 @@
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
+import { enviarEtapaGoogle, googleEnabled, buscarConversoes } from "./google.js";
 
 export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "proposta", "venda", "sem_interesse", "perdido"];
 export const STAGE_LABEL = {
@@ -142,6 +143,42 @@ function metaInBackground(env, ctx, leadId, fn) {
     }
   })());
 }
+// Etapas enviadas ao Google Ads (ações de conversão de importação com os mesmos nomes CRM_*)
+const GOOGLE_STAGES = ["consegui_falar", "visita_marcada", "visitou", "proposta", "venda"];
+function googleInBackground(env, ctx, leadId, stage) {
+  if (!googleEnabled(env) || !GOOGLE_STAGES.includes(stage)) return;
+  ctx.waitUntil((async () => {
+    try {
+      const lead = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(leadId).first();
+      if (!lead) return;
+      const r = await enviarEtapaGoogle(env, lead, STAGE_EVENT[stage], {
+        valor: (stage === "proposta" || stage === "venda") ? lead.valor : null
+      });
+      if (r.ok) await logActivity(env.DB, leadId, "google", `Google Ads: ${r.nome} enviado`);
+      else if (r.error) await logActivity(env.DB, leadId, "google", `Google Ads: falha ao enviar ${r.nome} (${r.error})`);
+      else if (r.skipped && r.motivo !== "lead não veio de anúncio do Google") await logActivity(env.DB, leadId, "google", `Google Ads: ${r.nome} não enviado (${r.motivo})`);
+    } catch (err) {
+      console.error("google", err);
+      try { await logActivity(env.DB, leadId, "google", `Google Ads: falha (${err.message})`); } catch {}
+    }
+  })());
+}
+async function googleTeste(env) {
+  if (!googleEnabled(env)) {
+    return json({ ok: false, error: "Faltam os Secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET e GOOGLE_REFRESH_TOKEN no Worker crm." });
+  }
+  try {
+    const map = await buscarConversoes(env);
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT, atualizado_em INTEGER)").run();
+    await env.DB.prepare("INSERT INTO config (chave, valor, atualizado_em) VALUES ('google_conversoes', ?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em")
+      .bind(JSON.stringify(map), Date.now()).run();
+    const etapas = GOOGLE_STAGES.map((st) => ({ etapa: STAGE_LABEL[st], conversao: STAGE_EVENT[st], encontrada: !!map[STAGE_EVENT[st]] }));
+    return json({ ok: true, conta: env.GOOGLE_ADS_CUSTOMER_ID, etapas, total_conversoes: Object.keys(map).length });
+  } catch (err) {
+    return json({ ok: false, error: err.message });
+  }
+}
+
 function notify(env, ctx, data) {
   if (!env.LEAD_WEBHOOK_URL) return;
   ctx.waitUntil(fetch(env.LEAD_WEBHOOK_URL, {
@@ -269,7 +306,7 @@ async function listLeads(url, env) {
   if (url.searchParams.get("formato") === "google") return googleOfflineCsv(env, emp);
   const where = emp ? "WHERE l.empreendimento = ?" : "";
   const stmt = env.DB.prepare(
-    `SELECT l.*, (SELECT texto FROM atividades a WHERE a.lead_id = l.id AND a.tipo NOT IN ('sistema','etapa','meta') ORDER BY a.id DESC LIMIT 1) AS ultima_nota,
+    `SELECT l.*, (SELECT texto FROM atividades a WHERE a.lead_id = l.id AND a.tipo NOT IN ('sistema','etapa','meta','google') ORDER BY a.id DESC LIMIT 1) AS ultima_nota,
             (SELECT COUNT(*) FROM atividades a WHERE a.lead_id = l.id AND a.tipo = 'sistema') AS contatos,
             (SELECT COUNT(*) FROM leads o WHERE o.telefone_digitos = l.telefone_digitos AND o.id <> l.id) AS outros
      FROM leads l ${where} ORDER BY l.updated_at DESC LIMIT 5000`
@@ -326,7 +363,10 @@ async function updateLead(id, request, env, ctx) {
     sets.push("updated_at = ?"); vals.push(now());
     await env.DB.prepare(`UPDATE leads SET ${sets.join(", ")} WHERE id = ?`).bind(...vals, id).run();
   }
-  if (mudouEtapa) metaInBackground(env, ctx, id, (menv, lead) => metaStage(menv, lead));
+  if (mudouEtapa) {
+    metaInBackground(env, ctx, id, (menv, lead) => metaStage(menv, lead));
+    googleInBackground(env, ctx, id, b.stage);
+  }
   return json({ ok: true, lead: await getLead(env.DB, id) });
 }
 
@@ -400,6 +440,7 @@ async function handleApi(request, env, url, ctx) {
   if (!admin) return unauthorized();
 
   if (parts[0] === "migrar" && m === "POST") return migrar(env);
+  if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
   if (parts[0] === "empreendimentos") {
     if (parts.length === 1 && m === "GET") return listEmps(env);
     if (parts.length === 1 && m === "POST") return createEmp(request, env);

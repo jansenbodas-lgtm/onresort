@@ -250,6 +250,18 @@ export async function relatorioGoogle(env, { dias = 30, de, ate, gclidsPorDia = 
       cliques: Number(x.metrics.clicks || 0), conversoes_google: Math.round(Number(x.metrics.conversions || 0) * 10) / 10
     }));
   } catch (err) { termos = { erro: err.message }; }
+  let renda = [];
+  try {
+    const rr = await gaql(env, `SELECT campaign.name, ad_group_criterion.income_range.type, metrics.cost_micros, metrics.clicks, metrics.conversions
+        FROM income_range_view WHERE ${periodo} AND metrics.impressions > 0`);
+    const ag = {};
+    rr.forEach((x) => {
+      const k = x.campaign.name + "|" + x.adGroupCriterion.incomeRange.type;
+      const o = ag[k] = ag[k] || { campanha: x.campaign.name, faixa: x.adGroupCriterion.incomeRange.type, custo: 0, cliques: 0, conversoes_google: 0 };
+      o.custo += reais(x.metrics.costMicros); o.cliques += Number(x.metrics.clicks || 0); o.conversoes_google += Number(x.metrics.conversions || 0);
+    });
+    renda = Object.values(ag).map((o) => ({ ...o, custo: Math.round(o.custo * 100) / 100, conversoes_google: Math.round(o.conversoes_google * 10) / 10 }));
+  } catch (err) { renda = { erro: err.message }; }
   // gclid -> campanha (click_view só aceita um dia por consulta; só os dias com leads)
   const gclidCampanha = {};
   for (const [d, gclids] of Object.entries(gclidsPorDia).slice(0, 90)) {
@@ -260,7 +272,7 @@ export async function relatorioGoogle(env, { dias = 30, de, ate, gclidsPorDia = 
       rows.forEach((x) => { gclidCampanha[x.clickView.gclid] = { id: String(x.campaign.id), nome: x.campaign.name }; });
     } catch {}
   }
-  return { de: deD, ate: ateD, campanhas, termos, gclidCampanha };
+  return { de: deD, ate: ateD, campanhas, termos, renda, gclidCampanha };
 }
 
 /* ---------- Análise detalhada de uma campanha (somente leitura) ---------- */

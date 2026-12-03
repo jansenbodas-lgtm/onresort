@@ -14,13 +14,19 @@
 //   orcamento           { valor }               R$ por dia
 //   horario             { dias: [...], inicio, fim }   horas inteiras (0-24)
 //   criar_campanha      campanha de pesquisa completa, criada PAUSADA (ver normalizarCriacao)
+//   renda_familiar      { faixas: { INCOME_RANGE_90_UP: "incluir"|"excluir"|<ajuste em %>, ... } }
+//                       vale para todos os grupos da campanha; "Desconhecido" nunca é excluído
 import { gaql, mutate, mutateGeral, customerId } from "./google.js";
 
 const DIAS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
 const DIA_PT = { MONDAY: "seg", TUESDAY: "ter", WEDNESDAY: "qua", THURSDAY: "qui", FRIDAY: "sex", SATURDAY: "sáb", SUNDAY: "dom" };
 const MATCH = ["EXACT", "PHRASE", "BROAD"];
 const MATCH_PT = { EXACT: "exata", PHRASE: "frase", BROAD: "ampla" };
-const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha"];
+const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha", "renda_familiar"];
+export const RENDA = {
+  INCOME_RANGE_90_UP: "10% mais ricos", INCOME_RANGE_80_90: "11–20%", INCOME_RANGE_70_80: "21–30%", INCOME_RANGE_60_70: "31–40%",
+  INCOME_RANGE_50_60: "41–50%", INCOME_RANGE_0_50: "50% de menor renda", INCOME_RANGE_UNDETERMINED: "Desconhecido"
+};
 const brl = (v) => "R$ " + Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const micros = (v) => String(Math.round(Number(v) * 100) * 10000);
 const reais = (m) => Math.round(Number(m || 0) / 10000) / 100;
@@ -38,6 +44,13 @@ async function estado(env, campanhaId) {
   if (!c) throw new Error("Campanha não encontrada na conta.");
   const sched = await gaql(env, `SELECT campaign_criterion.ad_schedule.day_of_week FROM campaign_criterion WHERE campaign.id = ${campanhaId} AND campaign_criterion.type = 'AD_SCHEDULE'`);
   const grupos = await gaql(env, `SELECT ad_group.id, ad_group.name FROM ad_group WHERE campaign.id = ${campanhaId} AND ad_group.status != 'REMOVED'`);
+  const rendaRows = await gaql(env, `SELECT ad_group.id, ad_group_criterion.resource_name, ad_group_criterion.income_range.type, ad_group_criterion.negative, ad_group_criterion.bid_modifier
+    FROM ad_group_criterion WHERE campaign.id = ${campanhaId} AND ad_group_criterion.type = 'INCOME_RANGE' AND ad_group_criterion.status != 'REMOVED' AND ad_group.status != 'REMOVED'`);
+  const renda = {};
+  rendaRows.forEach((r) => {
+    const g = String(r.adGroup.id), c = r.adGroupCriterion;
+    (renda[g] = renda[g] || {})[c.incomeRange.type] = { rn: c.resourceName, negativo: !!c.negative, ajuste: c.bidModifier ? Math.round((c.bidModifier - 1) * 100) : 0 };
+  });
   return {
     nome: c.campaign.name,
     lance: c.campaign.biddingStrategyType,
@@ -48,6 +61,7 @@ async function estado(env, campanhaId) {
     orcamento_rn: c.campaignBudget && c.campaignBudget.resourceName,
     orcamento_compartilhado: !!(c.campaignBudget && c.campaignBudget.explicitlyShared),
     tem_horario: sched.length > 0,
+    renda,
     grupos: Object.fromEntries(grupos.map((g) => [String(g.adGroup.id), g.adGroup.name]))
   };
 }
@@ -100,6 +114,31 @@ function normalizarItem(it, est) {
       x.antes = est.orcamento;
       x.descricao = `Orçamento diário: ${brl(est.orcamento)} → ${brl(x.valor)}`;
       break;
+    case "renda_familiar": {
+      x.faixas = {};
+      for (const [k, v] of Object.entries(it.faixas || {})) {
+        if (!RENDA[k]) throw new Error("Faixa de renda desconhecida: " + k);
+        if (v === "excluir") {
+          if (k === "INCOME_RANGE_UNDETERMINED") throw new Error("A faixa “Desconhecido” não pode ser excluída (tem muita gente qualificada ali).");
+          x.faixas[k] = "excluir";
+        } else if (v === "incluir") x.faixas[k] = "incluir";
+        else {
+          const pct = Math.round(Number(v));
+          if (!(pct >= -90 && pct <= 300)) throw new Error("Ajuste de lance deve ficar entre −90% e +300%.");
+          if (est.lance && est.lance !== "MANUAL_CPC") throw new Error("Ajuste de lance por renda só funciona com CPC manual; com lance automático use incluir/excluir.");
+          x.faixas[k] = pct;
+        }
+      }
+      if (!Object.keys(x.faixas).length) throw new Error("Informe as faixas de renda.");
+      const agora = Object.values(est.renda || {})[0] || {};
+      x.descricao = "Renda familiar (todos os grupos): " + Object.entries(x.faixas).map(([k, v]) => {
+        const a = agora[k];
+        const antes = !a ? "?" : a.negativo ? "excluída" : a.ajuste ? `incluída (${a.ajuste > 0 ? "+" : ""}${a.ajuste}%)` : "incluída";
+        const depois = v === "excluir" ? "excluída" : v === "incluir" ? "incluída" : `incluída (${v > 0 ? "+" : ""}${v}%)`;
+        return `${RENDA[k]}: ${antes} → ${depois}`;
+      }).join(" · ");
+      break;
+    }
     case "horario": {
       x.dias = (Array.isArray(it.dias) && it.dias.length ? it.dias : DIAS).filter((d) => DIAS.includes(d));
       x.inicio = Math.trunc(Number(it.inicio)); x.fim = Math.trunc(Number(it.fim));
@@ -217,6 +256,28 @@ function operacoesCriacao(env, x) {
   return ops;
 }
 
+function operacoesRenda(env, it, est) {
+  const cid = customerId(env), ops = [];
+  for (const gid of Object.keys(est.grupos)) {
+    const atual = (est.renda || {})[gid] || {};
+    const ag = `customers/${cid}/adGroups/${gid}`;
+    for (const [tipo, alvo] of Object.entries(it.faixas)) {
+      const a = atual[tipo];
+      const querNeg = alvo === "excluir";
+      const mod = typeof alvo === "number" ? String(Math.round((1 + alvo / 100) * 100) / 100) : null;
+      if (a && a.negativo === querNeg) {
+        if (mod != null) ops.push({ adGroupCriterionOperation: { update: { resourceName: a.rn, bidModifier: Number(mod) }, updateMask: "bid_modifier" } });
+        continue;
+      }
+      if (a) ops.push({ adGroupCriterionOperation: { remove: a.rn } });
+      const c = { adGroup: ag, incomeRange: { type: tipo }, status: "ENABLED" };
+      if (querNeg) c.negative = true; else if (mod != null) c.bidModifier = Number(mod);
+      ops.push({ adGroupCriterionOperation: { create: c } });
+    }
+  }
+  return ops;
+}
+
 /* ---------- Operações da API para cada item ---------- */
 function operacoes(env, campanhaId, it, est) {
   const cid = customerId(env);
@@ -296,7 +357,15 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
   } else {
     const est = await estado(env, row.campanha_id);
     // revalida com o estado de agora (a campanha pode ter mudado desde a sugestão)
-    ops = idx.map((i) => { const it = normalizarItem(todos[i], est); return { i, it, op: operacoes(env, row.campanha_id, it, est) }; });
+    ops = idx.map((i) => {
+      const it = normalizarItem(todos[i], est);
+      if (it.tipo === "renda_familiar") {
+        const geral = operacoesRenda(env, it, est);
+        if (!geral.length) throw new Error(`"${it.descricao}": nada a mudar, a campanha já está assim.`);
+        return { i, it, geral };
+      }
+      return { i, it, op: operacoes(env, row.campanha_id, it, est) };
+    });
   }
   const executar = (o, validar) => (o.geral ? mutateGeral(env, o.geral, validar) : mutate(env, o.op[0], o.op[1], validar));
   for (const o of ops) {

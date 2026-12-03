@@ -273,7 +273,7 @@ async function googleRelatorio(url, env) {
     { custo: 0, cliques: 0, leads: 0, qualificados: 0, visitas: 0, propostas: 0, vendas: 0 });
   tot.custo = Math.round(tot.custo * 100) / 100;
   return json({ ok: true, de: rel.de, ate: rel.ate, conta: env.GOOGLE_ADS_CUSTOMER_ID, empreendimento: emp || null,
-    atualizado_em: quando, totais: tot, campanhas, termos: rel.termos });
+    atualizado_em: quando, totais: tot, campanhas, termos: rel.termos, renda: rel.renda || [] });
 }
 
 function notify(env, ctx, data) {

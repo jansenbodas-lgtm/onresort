@@ -300,6 +300,9 @@ export async function analiseCampanha(env, campanhaId, dias = 30) {
     programacao: `SELECT campaign_criterion.ad_schedule.day_of_week, campaign_criterion.ad_schedule.start_hour, campaign_criterion.ad_schedule.end_hour
       FROM campaign_criterion WHERE ${C} AND campaign_criterion.type = 'AD_SCHEDULE'`,
     cidades: `SELECT segments.geo_target_city, geographic_view.location_type, ${M} FROM geographic_view WHERE ${C} AND ${P} ORDER BY metrics.cost_micros DESC LIMIT 40`,
+    renda: `SELECT ad_group_criterion.income_range.type, ${M} FROM income_range_view WHERE ${C} AND ${P}`,
+    renda_criterios: `SELECT ad_group.id, ad_group_criterion.criterion_id, ad_group_criterion.income_range.type, ad_group_criterion.negative, ad_group_criterion.bid_modifier, ad_group_criterion.status
+      FROM ad_group_criterion WHERE ${C} AND ad_group_criterion.type = 'INCOME_RANGE'`,
     recursos: `SELECT campaign_asset.field_type, asset.type, asset.sitelink_asset.link_text, asset.callout_asset.callout_text, asset.call_asset.phone_number, campaign_asset.status
       FROM campaign_asset WHERE ${C} AND campaign_asset.status != 'REMOVED'`
   };

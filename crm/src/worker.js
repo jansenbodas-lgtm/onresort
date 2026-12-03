@@ -221,23 +221,30 @@ const ETAPAS_QUALIFICADAS = ["consegui_falar", "visita_marcada", "visitou", "neg
 const diaSP = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(iso));
 async function googleRelatorio(url, env) {
   if (!googleEnabled(env)) return json({ ok: false, error: "Google Ads não configurado no Worker crm." });
+  // período em datas de Brasília: hoje, ontem ou os últimos N dias (incluindo hoje)
+  const hoje = diaSP(new Date().toISOString()), ontem = diaSP(new Date(Date.now() - 86400000).toISOString());
+  const periodo = url.searchParams.get("periodo");
   const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias") || "30", 10) || 30, 1), 90);
+  let de, ate;
+  if (periodo === "hoje") { de = ate = hoje; }
+  else if (periodo === "ontem") { de = ate = ontem; }
+  else { de = diaSP(new Date(Date.now() - (dias - 1) * 86400000).toISOString()); ate = hoje; }
   const emp = slugify(url.searchParams.get("emp") || "");
-  const chave = `google_relatorio_${dias}`;
+  const chave = `google_relatorio_${de}_${ate}`;
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT, atualizado_em INTEGER)").run();
-  const desde = new Date(Date.now() - dias * 86400000).toISOString();
+  const desde = new Date(`${de}T00:00:00-03:00`).toISOString(), ateFim = new Date(`${ate}T23:59:59.999-03:00`).toISOString();
   const { results: leads } = await env.DB.prepare(
-    "SELECT id, empreendimento, stage, valor, gclid, created_at FROM leads WHERE gclid IS NOT NULL AND gclid <> '' AND created_at >= ?").bind(desde).all();
+    "SELECT id, empreendimento, stage, valor, gclid, created_at FROM leads WHERE gclid IS NOT NULL AND gclid <> '' AND created_at >= ? AND created_at <= ?").bind(desde, ateFim).all();
   let rel, quando = Date.now();
   const cache = await env.DB.prepare("SELECT valor, atualizado_em FROM config WHERE chave = ?").bind(chave).first();
-  if (cache && Date.now() - cache.atualizado_em < 20 * 60000 && url.searchParams.get("atualizar") !== "1") { rel = JSON.parse(cache.valor); quando = cache.atualizado_em; }
+  if (cache && Date.now() - cache.atualizado_em < (ate === hoje ? 5 : 20) * 60000 && url.searchParams.get("atualizar") !== "1") { rel = JSON.parse(cache.valor); quando = cache.atualizado_em; }
   else {
     const gclidsPorDia = {};
     for (const l of leads) {
       const d = diaSP(l.created_at), antes = diaSP(new Date(new Date(l.created_at).getTime() - 86400000).toISOString());
       for (const x of [d, antes]) (gclidsPorDia[x] = gclidsPorDia[x] || []).push(l.gclid);
     }
-    try { rel = await relatorioGoogle(env, { dias, gclidsPorDia }); }
+    try { rel = await relatorioGoogle(env, { de, ate, gclidsPorDia }); }
     catch (err) { return json({ ok: false, error: err.message }); }
     await env.DB.prepare("INSERT INTO config (chave, valor, atualizado_em) VALUES (?, ?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em")
       .bind(chave, JSON.stringify(rel), Date.now()).run();

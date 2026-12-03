@@ -252,7 +252,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
 </dialog>
 <dialog id="dlgRel">
   <h3>Relatório Google Ads × CRM</h3>
-  <div class="rel-top"><select id="relDias"><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="90">Últimos 90 dias</option></select>
+  <div class="rel-top"><select id="relDias"><option value="hoje">Hoje</option><option value="ontem">Ontem</option><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="90">Últimos 90 dias</option></select>
     <button class="btn btn-l" id="relAtualizar">Atualizar agora</button><button class="btn btn-l" id="relCopiar" title="Copia o relatório em texto para colar na conversa com o Claude">Copiar para análise</button>
     <span class="small" id="relInfo"></span><span class="sp" style="flex:1"></span><button class="btn btn-l" id="relClose">Fechar</button></div>
   <div id="relBody"><p class="small">Carregando…</p></div>
@@ -541,9 +541,9 @@ sugCount();
 var relDados=null;
 function rs(v){return v==null?"—":"R$ "+Number(v).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})}
 function relLoad(forcar){$("#relBody").innerHTML='<p class="small">Consultando o Google Ads…</p>';$("#relInfo").textContent="";
-  var e=empAtual();api("/api/google/relatorio?dias="+$("#relDias").value+(e?"&emp="+encodeURIComponent(e):"")+(forcar?"&atualizar=1":"")).then(function(d){
+  var e=empAtual();var pv=$("#relDias").value;api("/api/google/relatorio?"+(/^\d+$/.test(pv)?"dias="+pv:"periodo="+pv)+(e?"&emp="+encodeURIComponent(e):"")+(forcar?"&atualizar=1":"")).then(function(d){
     if(!d.ok)throw new Error(d.error||"Falha");relDados=d;var t=d.totais;
-    $("#relInfo").textContent=dt(d.de+"T12:00:00",false)+" a "+dt(d.ate+"T12:00:00",false)+" · atualizado "+new Date(d.atualizado_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+(e?" · leads de "+empNome(e):"");
+    $("#relInfo").textContent=(d.de===d.ate?dt(d.de+"T12:00:00",false):dt(d.de+"T12:00:00",false)+" a "+dt(d.ate+"T12:00:00",false))+" · atualizado "+new Date(d.atualizado_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+(e?" · leads de "+empNome(e):"");
     var k=[["Gasto",rs(t.custo)],["Cliques",t.cliques],["Leads (Google)",t.leads],["Custo por lead",t.leads?rs(t.custo/t.leads):"—"],["Leads bons",t.qualificados],["Custo por lead bom",t.qualificados?rs(t.custo/t.qualificados):"—"],["Visitas",t.visitas],["Vendas",t.vendas]];
     var h='<div class="rel-kpis">'+k.map(function(x){return'<div><b>'+x[1]+'</b><span>'+x[0]+'</span></div>'}).join("")+'</div>';
     h+='<div class="small" style="margin-bottom:6px">“Leads bons” = chegaram a Consegui falar ou além (sem contar Sem interesse/Perdido). Os leads são ligados à campanha pelo clique do Google (gclid).</div>';

@@ -228,9 +228,10 @@ const dia = (d) => d.toISOString().slice(0, 10);
  * Custos e resultados por campanha no período + termos de pesquisa mais caros
  * + de qual campanha veio cada gclid informado (para cruzar com os leads do CRM).
  */
-export async function relatorioGoogle(env, { dias = 30, gclidsPorDia = {} } = {}) {
-  const fim = new Date(), ini = new Date(Date.now() - (dias - 1) * 86400000);
-  const periodo = `segments.date BETWEEN '${dia(ini)}' AND '${dia(fim)}'`;
+export async function relatorioGoogle(env, { dias = 30, de, ate, gclidsPorDia = {} } = {}) {
+  // datas no fuso da conta (Brasília); sem de/ate, usa os últimos N dias
+  const deD = de || dia(new Date(Date.now() - (dias - 1) * 86400000)), ateD = ate || dia(new Date());
+  const periodo = `segments.date BETWEEN '${deD}' AND '${ateD}'`;
   const camp = await gaql(env, `SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type,
       campaign_budget.amount_micros, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions
       FROM campaign WHERE ${periodo} AND metrics.impressions > 0`);
@@ -259,7 +260,7 @@ export async function relatorioGoogle(env, { dias = 30, gclidsPorDia = {} } = {}
       rows.forEach((x) => { gclidCampanha[x.clickView.gclid] = { id: String(x.campaign.id), nome: x.campaign.name }; });
     } catch {}
   }
-  return { de: dia(ini), ate: dia(fim), campanhas, termos, gclidCampanha };
+  return { de: deD, ate: ateD, campanhas, termos, gclidCampanha };
 }
 
 /* ---------- Análise detalhada de uma campanha (somente leitura) ---------- */

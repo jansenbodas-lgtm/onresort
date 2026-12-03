@@ -13,13 +13,14 @@
 //   cpa_desejado        { valor }               R$ (Maximizar conversões / CPA desejado)
 //   orcamento           { valor }               R$ por dia
 //   horario             { dias: [...], inicio, fim }   horas inteiras (0-24)
-import { gaql, mutate, customerId } from "./google.js";
+//   criar_campanha      campanha de pesquisa completa, criada PAUSADA (ver normalizarCriacao)
+import { gaql, mutate, mutateGeral, customerId } from "./google.js";
 
 const DIAS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
 const DIA_PT = { MONDAY: "seg", TUESDAY: "ter", WEDNESDAY: "qua", THURSDAY: "qui", FRIDAY: "sex", SATURDAY: "sáb", SUNDAY: "dom" };
 const MATCH = ["EXACT", "PHRASE", "BROAD"];
 const MATCH_PT = { EXACT: "exata", PHRASE: "frase", BROAD: "ampla" };
-const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario"];
+const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha"];
 const brl = (v) => "R$ " + Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const micros = (v) => String(Math.round(Number(v) * 100) * 10000);
 const reais = (m) => Math.round(Number(m || 0) / 10000) / 100;
@@ -52,9 +53,9 @@ async function estado(env, campanhaId) {
 }
 
 /* ---------- Validação e descrição de cada item ---------- */
-function limparPalavras(lista) {
+function limparPalavras(lista, max = 50) {
   if (!Array.isArray(lista) || !lista.length) throw new Error("Informe as palavras.");
-  return lista.slice(0, 50).map((p) => {
+  return lista.slice(0, max).map((p) => {
     const texto = String(p.texto || "").toLowerCase().replace(/[^\p{L}\p{N} &'.-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
     const correspondencia = MATCH.includes(p.correspondencia) ? p.correspondencia : "EXACT";
     if (!texto) throw new Error("Palavra vazia.");
@@ -111,6 +112,111 @@ function normalizarItem(it, est) {
   return x;
 }
 
+/* ---------- Criar campanha de pesquisa (nasce PAUSADA) ----------
+ * { tipo: "criar_campanha", nome, orcamento, lance: "MAXIMIZE_CONVERSIONS"|"MANUAL_CPC", cpa_desejado?,
+ *   locais: ["Rio de Janeiro", "1001773", ...], presenca: true, horario?: { inicio, fim, dias? },
+ *   negativas?: [{ texto, correspondencia }], url_sufixo?,
+ *   grupos: [{ nome, cpc?, palavras: [{ texto, correspondencia }],
+ *              anuncio: { titulos: [3-15, até 30 letras], descricoes: [2-4, até 90], url_final, caminho1?, caminho2? } }] } */
+const curto = (v, max) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, max);
+const aspas = (v) => String(v).replace(/\\/g, "").replace(/'/g, "\\'");
+async function resolverLocais(env, locais) {
+  if (!Array.isArray(locais) || !locais.length) throw new Error("Informe a região (ex.: Rio de Janeiro).");
+  const out = [];
+  for (const l of locais.slice(0, 20)) {
+    const id = num(l);
+    const q = id && String(l).trim() === id
+      ? `SELECT geo_target_constant.id, geo_target_constant.canonical_name, geo_target_constant.target_type FROM geo_target_constant WHERE geo_target_constant.id = ${id}`
+      : `SELECT geo_target_constant.id, geo_target_constant.canonical_name, geo_target_constant.target_type FROM geo_target_constant WHERE geo_target_constant.name = '${aspas(curto(l, 80))}' AND geo_target_constant.country_code = 'BR' AND geo_target_constant.status = 'ENABLED'`;
+    const rs = await gaql(env, q);
+    const ordem = ["City", "Neighborhood", "State", "Municipality", "Region", "Country"];
+    rs.sort((a, b) => (ordem.indexOf(a.geoTargetConstant.targetType) + 99) % 99 - (ordem.indexOf(b.geoTargetConstant.targetType) + 99) % 99);
+    if (!rs.length) throw new Error(`Região não encontrada no Google: "${l}".`);
+    out.push({ id: String(rs[0].geoTargetConstant.id), nome: rs[0].geoTargetConstant.canonicalName });
+  }
+  return out;
+}
+async function normalizarCriacao(env, it) {
+  const x = { tipo: "criar_campanha" };
+  x.nome = curto(it.nome, 120);
+  if (x.nome.length < 3) throw new Error("Informe o nome da campanha.");
+  x.orcamento = Number(String(it.orcamento).replace(",", "."));
+  if (!(x.orcamento >= 1 && x.orcamento <= 2000)) throw new Error("Orçamento inválido.");
+  x.lance = it.lance === "MANUAL_CPC" ? "MANUAL_CPC" : "MAXIMIZE_CONVERSIONS";
+  if (x.lance === "MAXIMIZE_CONVERSIONS" && it.cpa_desejado != null && it.cpa_desejado !== "") {
+    x.cpa_desejado = Number(String(it.cpa_desejado).replace(",", "."));
+    if (!(x.cpa_desejado >= 1 && x.cpa_desejado <= 5000)) throw new Error("CPA desejado inválido.");
+  }
+  x.presenca = it.presenca !== false;
+  x.locais = it.locais && it.locais[0] && it.locais[0].id ? it.locais : await resolverLocais(env, it.locais);
+  if (it.horario) {
+    const h = it.horario;
+    x.horario = { dias: (Array.isArray(h.dias) && h.dias.length ? h.dias : DIAS).filter((d) => DIAS.includes(d)), inicio: Math.trunc(Number(h.inicio)), fim: Math.trunc(Number(h.fim)) };
+    if (!x.horario.dias.length || !(x.horario.inicio >= 0 && x.horario.inicio < 24) || !(x.horario.fim > x.horario.inicio && x.horario.fim <= 24)) throw new Error("Horário inválido.");
+  }
+  x.negativas = Array.isArray(it.negativas) && it.negativas.length ? limparPalavras(it.negativas, 300) : [];
+  x.url_sufixo = curto(it.url_sufixo || "utm_source=google&utm_medium=cpc&utm_campaign={campaignid}&utm_term={keyword}", 250);
+  if (!Array.isArray(it.grupos) || !it.grupos.length || it.grupos.length > 10) throw new Error("Informe de 1 a 10 grupos de anúncios.");
+  x.grupos = it.grupos.map((g, gi) => {
+    const nome = curto(g.nome, 80) || `Grupo ${gi + 1}`;
+    const a = g.anuncio || {};
+    const titulos = (a.titulos || []).map((t) => curto(t, 40)).filter(Boolean);
+    const descricoes = (a.descricoes || []).map((t) => curto(t, 100)).filter(Boolean);
+    titulos.forEach((t) => { if (t.length > 30) throw new Error(`Título com mais de 30 letras no grupo "${nome}": ${t}`); });
+    descricoes.forEach((t) => { if (t.length > 90) throw new Error(`Descrição com mais de 90 letras no grupo "${nome}": ${t}`); });
+    if (titulos.length < 3 || titulos.length > 15) throw new Error(`O anúncio do grupo "${nome}" precisa de 3 a 15 títulos.`);
+    if (descricoes.length < 2 || descricoes.length > 4) throw new Error(`O anúncio do grupo "${nome}" precisa de 2 a 4 descrições.`);
+    const url = curto(a.url_final, 400);
+    if (!/^https:\/\/[^\s]+$/.test(url)) throw new Error(`URL final inválida no grupo "${nome}".`);
+    const c1 = curto(a.caminho1, 15), c2 = curto(a.caminho2, 15);
+    const cpc = g.cpc != null && g.cpc !== "" ? Number(String(g.cpc).replace(",", ".")) : null;
+    if (x.lance === "MANUAL_CPC" && !(cpc >= 0.1 && cpc <= 100)) throw new Error(`Informe o CPC máximo do grupo "${nome}".`);
+    return { nome, cpc, palavras: limparPalavras(g.palavras), anuncio: { titulos, descricoes, url_final: url, caminho1: c1, caminho2: c2 } };
+  });
+  const nPal = x.grupos.reduce((t, g) => t + g.palavras.length, 0);
+  x.descricao = `Criar a campanha de pesquisa “${x.nome}” (nasce PAUSADA): orçamento ${brl(x.orcamento)}/dia · ` +
+    (x.lance === "MANUAL_CPC" ? "CPC manual" : "Maximizar conversões" + (x.cpa_desejado ? ` com CPA desejado de ${brl(x.cpa_desejado)}` : "")) +
+    ` · região: ${x.locais.map((l) => l.nome.split(",")[0]).join(", ")} (${x.presenca ? "presença" : "presença ou interesse"})` +
+    ` · ${x.grupos.length} grupo(s), ${nPal} palavra(s), ${x.grupos.length} anúncio(s)` +
+    (x.negativas.length ? ` · ${x.negativas.length} pesquisa(s) bloqueada(s)` : "") +
+    (x.horario ? ` · ${x.horario.dias.length === 7 ? "todos os dias" : x.horario.dias.map((d) => DIA_PT[d]).join(", ")}, das ${x.horario.inicio}h às ${x.horario.fim}h` : " · 24 h");
+  x.detalhes = x.grupos.map((g) => `Grupo “${g.nome}”${g.cpc ? ` (CPC máx. ${brl(g.cpc)})` : ""}\n  Palavras: ${g.palavras.map((p) => `${p.texto} (${MATCH_PT[p.correspondencia]})`).join(", ")}\n  Títulos: ${g.anuncio.titulos.join(" | ")}\n  Descrições: ${g.anuncio.descricoes.join(" | ")}\n  Página: ${g.anuncio.url_final}${g.anuncio.caminho1 ? ` (/${g.anuncio.caminho1}${g.anuncio.caminho2 ? "/" + g.anuncio.caminho2 : ""})` : ""}`).join("\n") +
+    (x.negativas.length ? `\nBloqueadas: ${x.negativas.map((p) => p.texto).join(", ")}` : "") + `\nRegião: ${x.locais.map((l) => l.nome).join("; ")}`;
+  return x;
+}
+function operacoesCriacao(env, x) {
+  const cid = customerId(env);
+  const budget = `customers/${cid}/campaignBudgets/-1`, camp = `customers/${cid}/campaigns/-2`;
+  const ops = [];
+  ops.push({ campaignBudgetOperation: { create: { resourceName: budget, name: `${x.nome} · ${new Date().toISOString().slice(0, 16)}`, amountMicros: micros(x.orcamento), deliveryMethod: "STANDARD", explicitlyShared: false } } });
+  const c = {
+    resourceName: camp, name: x.nome, status: "PAUSED", advertisingChannelType: "SEARCH", campaignBudget: budget,
+    networkSettings: { targetGoogleSearch: true, targetSearchNetwork: false, targetContentNetwork: false, targetPartnerSearchNetwork: false },
+    geoTargetTypeSetting: { positiveGeoTargetType: x.presenca ? "PRESENCE" : "PRESENCE_OR_INTEREST" },
+    containsEuPoliticalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
+    finalUrlSuffix: x.url_sufixo
+  };
+  if (x.lance === "MANUAL_CPC") c.manualCpc = {};
+  else c.maximizeConversions = x.cpa_desejado ? { targetCpaMicros: micros(x.cpa_desejado) } : {};
+  ops.push({ campaignOperation: { create: c } });
+  x.locais.forEach((l) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, location: { geoTargetConstant: `geoTargetConstants/${l.id}` } } } }));
+  ops.push({ campaignCriterionOperation: { create: { campaign: camp, language: { languageConstant: "languageConstants/1014" } } } }); // português
+  if (x.horario) x.horario.dias.forEach((d) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, adSchedule: { dayOfWeek: d, startHour: x.horario.inicio, startMinute: "ZERO", endHour: x.horario.fim, endMinute: "ZERO" } } } }));
+  x.negativas.forEach((p) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, negative: true, keyword: { text: p.texto, matchType: p.correspondencia } } } }));
+  x.grupos.forEach((g, gi) => {
+    const ag = `customers/${cid}/adGroups/-${gi + 3}`;
+    const agc = { resourceName: ag, campaign: camp, name: g.nome, status: "ENABLED", type: "SEARCH_STANDARD" };
+    if (g.cpc) agc.cpcBidMicros = micros(g.cpc);
+    ops.push({ adGroupOperation: { create: agc } });
+    g.palavras.forEach((p) => ops.push({ adGroupCriterionOperation: { create: { adGroup: ag, status: "ENABLED", keyword: { text: p.texto, matchType: p.correspondencia } } } }));
+    const rsa = { headlines: g.anuncio.titulos.map((t) => ({ text: t })), descriptions: g.anuncio.descricoes.map((t) => ({ text: t })) };
+    if (g.anuncio.caminho1) rsa.path1 = g.anuncio.caminho1;
+    if (g.anuncio.caminho1 && g.anuncio.caminho2) rsa.path2 = g.anuncio.caminho2;
+    ops.push({ adGroupAdOperation: { create: { adGroup: ag, status: "ENABLED", ad: { finalUrls: [g.anuncio.url_final], responsiveSearchAd: rsa } } } });
+  });
+  return ops;
+}
+
 /* ---------- Operações da API para cada item ---------- */
 function operacoes(env, campanhaId, it, est) {
   const cid = customerId(env);
@@ -149,11 +255,21 @@ export async function listarSugestoes(env) {
 
 export async function criarSugestao(env, b) {
   await env.DB.prepare(SCHEMA_SUGESTOES).run();
-  const campanhaId = num(b.campanha_id);
-  if (!campanhaId) throw new Error("Informe a campanha.");
   if (!Array.isArray(b.itens) || !b.itens.length || b.itens.length > 20) throw new Error("Informe de 1 a 20 itens.");
-  const est = await estado(env, campanhaId);
-  const itens = b.itens.map((it) => normalizarItem(it, est));
+  const criacoes = b.itens.filter((it) => it && it.tipo === "criar_campanha").length;
+  if (criacoes && criacoes !== b.itens.length) throw new Error("Uma sugestão de campanha nova não pode misturar outros tipos de mudança.");
+  let campanhaId, est, itens;
+  if (criacoes) {
+    campanhaId = "nova";
+    itens = [];
+    for (const it of b.itens) itens.push(await normalizarCriacao(env, it));
+    est = { nome: itens.map((i) => i.nome).join(" + ") + " (nova)" };
+  } else {
+    campanhaId = num(b.campanha_id);
+    if (!campanhaId) throw new Error("Informe a campanha.");
+    est = await estado(env, campanhaId);
+    itens = b.itens.map((it) => normalizarItem(it, est));
+  }
   const titulo = String(b.titulo || "Sugestões para " + est.nome).slice(0, 160);
   const r = await env.DB.prepare("INSERT INTO google_sugestoes (campanha_id, campanha_nome, titulo, motivo, itens) VALUES (?, ?, ?, ?, ?)")
     .bind(campanhaId, est.nome, titulo, String(b.motivo || "").slice(0, 4000) || null, JSON.stringify(itens)).run();
@@ -166,26 +282,36 @@ export async function recusarSugestao(env, id) {
 }
 
 // aplica os itens escolhidos: primeiro testa tudo (validateOnly); se algo falhar, nada muda
-export async function aplicarSugestao(env, id, escolhidos) {
+export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } = {}) {
   const row = await env.DB.prepare("SELECT * FROM google_sugestoes WHERE id = ?").bind(id).first();
   if (!row) throw new Error("Sugestão não encontrada.");
   if (row.status !== "pendente") throw new Error("Esta sugestão já foi " + row.status + ".");
   const todos = parse(row.itens) || [];
   const idx = Array.isArray(escolhidos) && escolhidos.length ? escolhidos.map(Number).filter((i) => Number.isInteger(i) && todos[i]) : todos.map((_, i) => i);
   if (!idx.length) throw new Error("Escolha ao menos um item.");
-  const est = await estado(env, row.campanha_id);
-  // revalida com o estado de agora (a campanha pode ter mudado desde a sugestão)
-  const itens = idx.map((i) => ({ i, it: normalizarItem(todos[i], est) }));
-  const ops = itens.map(({ i, it }) => ({ i, it, op: operacoes(env, row.campanha_id, it, est) }));
-  for (const { it, op } of ops) {
-    try { await mutate(env, op[0], op[1], true); }
-    catch (err) { throw new Error(`Teste no Google recusou "${it.descricao}": ${err.message}. Nada foi alterado.`); }
+  let ops;
+  if (row.campanha_id === "nova") {
+    ops = [];
+    for (const i of idx) { const it = await normalizarCriacao(env, todos[i]); ops.push({ i, it, geral: operacoesCriacao(env, it) }); }
+  } else {
+    const est = await estado(env, row.campanha_id);
+    // revalida com o estado de agora (a campanha pode ter mudado desde a sugestão)
+    ops = idx.map((i) => { const it = normalizarItem(todos[i], est); return { i, it, op: operacoes(env, row.campanha_id, it, est) }; });
   }
+  const executar = (o, validar) => (o.geral ? mutateGeral(env, o.geral, validar) : mutate(env, o.op[0], o.op[1], validar));
+  for (const o of ops) {
+    try { await executar(o, true); }
+    catch (err) { throw new Error(`Teste no Google recusou "${o.it.descricao}": ${err.message}. Nada foi alterado.`); }
+  }
+  if (soTeste) return { ok: true, teste: true, itens: ops.map((o) => o.it.descricao) };
   const resultado = [];
-  for (const { i, it, op } of ops) {
+  for (const o of ops) {
+    const { i, it } = o;
     try {
-      const d = await mutate(env, op[0], op[1], false);
-      resultado.push({ item: i, ok: true, descricao: it.descricao, recursos: (d.results || []).map((x) => x.resourceName) });
+      const d = await executar(o, false);
+      const recursos = (d.results || []).map((x) => x.resourceName)
+        .concat((d.mutateOperationResponses || []).map((x) => Object.values(x)[0] && Object.values(x)[0].resourceName).filter(Boolean));
+      resultado.push({ item: i, ok: true, descricao: it.descricao, recursos });
     } catch (err) {
       resultado.push({ item: i, ok: false, descricao: it.descricao, erro: err.message });
     }

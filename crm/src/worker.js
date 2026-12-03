@@ -721,6 +721,7 @@ async function handleApi(request, env, url, ctx) {
       if (!Number.isInteger(sid) || sid <= 0) return json({ ok: false, error: "ID inválido." }, 400);
       if (parts[3] === "aplicar" && m === "POST") { const b = await readBody(request); return json(await aplicarSugestao(env, sid, b.itens)); }
       if (parts[3] === "recusar" && m === "POST") return json(await recusarSugestao(env, sid));
+      if (parts[3] === "testar" && m === "POST") { const b = await readBody(request); return json(await aplicarSugestao(env, sid, b.itens, { soTeste: true })); }
       return json({ ok: false, error: "Método não permitido." }, 405);
     } catch (err) {
       return json({ ok: false, error: err.message }, 400);

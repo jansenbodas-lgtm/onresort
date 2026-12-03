@@ -344,3 +344,17 @@ export async function mutate(env, servico, operations, validateOnly = false) {
   if (!r.ok) throw new Error(erroGoogleAds(d, r.status));
   return d;
 }
+
+// várias operações de tipos diferentes numa chamada só (tudo ou nada), com IDs temporários
+export async function mutateGeral(env, mutateOperations, validateOnly = false) {
+  const version = env.GOOGLE_ADS_API_VERSION || "v26";
+  const base = env.GOOGLE_ADS_URL || "https://googleads.googleapis.com";
+  const headers = { authorization: "Bearer " + (await accessToken(env)), "content-type": "application/json" };
+  if (env.GOOGLE_ADS_LOGIN_CUSTOMER_ID) headers["login-customer-id"] = String(env.GOOGLE_ADS_LOGIN_CUSTOMER_ID).replace(/\D/g, "");
+  const r = await fetch(`${base}/${version}/customers/${customerId(env)}/googleAds:mutate`, {
+    method: "POST", headers, body: JSON.stringify({ mutateOperations, validateOnly })
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(erroGoogleAds(d, r.status));
+  return d;
+}

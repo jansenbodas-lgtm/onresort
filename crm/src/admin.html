@@ -151,6 +151,8 @@ dialog h3{margin:0 0 12px;font-weight:500}
 .sug .res.ok::before{content:"✓ ";color:var(--green);font-weight:700}.sug .res.no::before{content:"✗ ";color:var(--red);font-weight:700}
 .sug .st{font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--stone);margin-left:6px;vertical-align:2px}
 .sug .motivo{white-space:pre-line;font-size:13.5px;color:var(--ink2);margin:6px 0 8px}
+.sug details{margin:2px 0 4px 27px;font-size:13px;color:var(--ink2)}.sug details summary{cursor:pointer;color:var(--orange);font-weight:500}
+.sug details pre{white-space:pre-wrap;font-family:inherit;margin:6px 0 0;line-height:1.5}
 .badge{display:inline-block;min-width:18px;padding:0 5px;border-radius:999px;background:var(--orange);color:#fff;font-size:11.5px;line-height:18px;margin-left:5px;text-align:center}
 .rel-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
 .rel-top select{padding:8px 10px;border:1px solid var(--line);border-radius:8px}
@@ -506,8 +508,8 @@ function sugHtml(s){var pend=s.status==="pendente";
   var quando=s.aplicada_em&&!pend?' · '+(s.status==="recusada"?"recusada":"aplicada")+' em '+dt(s.aplicada_em):'';
   var h='<div class="sug" data-sug="'+s.id+'"><h4>'+esc(s.titulo)+'<span class="st">'+esc(SUGST[s.status]||s.status)+'</span></h4><div class="small">Campanha: <b>'+esc(s.campanha_nome||s.campanha_id)+'</b> · sugerida em '+dt(s.created_at)+quando+'</div>';
   if(s.motivo)h+='<div class="motivo">'+esc(s.motivo)+'</div>';
-  if(pend){h+=s.itens.map(function(it,i){return'<label><input type="checkbox" checked data-i="'+i+'"><span>'+esc(it.descricao)+'</span></label>'}).join("");
-    h+='<div class="acoes"><span class="small" data-msg style="margin-right:auto"></span><button class="btn btn-l" data-recusar>Recusar</button><button class="btn btn-o" data-aplicar>Aplicar selecionados</button></div>'}
+  if(pend){h+=s.itens.map(function(it,i){return'<label><input type="checkbox" checked data-i="'+i+'"><span>'+esc(it.descricao)+'</span></label>'+(it.detalhes?'<details><summary>Ver tudo o que será criado</summary><pre>'+esc(it.detalhes)+'</pre></details>':'')}).join("");
+    h+='<div class="acoes"><span class="small" data-msg style="margin-right:auto"></span><button class="btn btn-l" data-recusar>Recusar</button><button class="btn btn-l" data-testar title="Confere tudo no Google sem alterar nada">Testar no Google</button><button class="btn btn-o" data-aplicar>'+(s.campanha_id==="nova"?"Criar campanha (pausada)":"Aplicar selecionados")+'</button></div>'}
   else{var rs=s.resultado||s.itens.map(function(it){return{descricao:it.descricao,naoaplicado:true}});
     h+=rs.map(function(r){return'<div class="res '+(r.naoaplicado?"":(r.ok?"ok":"no"))+'">'+esc(r.descricao)+(r.erro?' — '+esc(r.erro):'')+'</div>'}).join("")}
   return h+'</div>'}
@@ -518,6 +520,11 @@ function sugLoad(){$("#sugBody").innerHTML='<p class="small">Carregando…</p>';
 $("#sugBody").addEventListener("click",function(e){var box=e.target.closest(".sug");if(!box)return;var id=box.dataset.sug,msg=$("[data-msg]",box);
   if(e.target.closest("[data-recusar]")){if(!confirm("Recusar esta sugestão? Nada será alterado no Google Ads."))return;
     api("/api/google/sugestoes/"+id+"/recusar",{method:"POST",body:{}}).then(function(){toast("Sugestão recusada");sugLoad()}).catch(function(err){msg.textContent=err.message});return}
+  var te=e.target.closest("[data-testar]");
+  if(te){var its=$$("input[data-i]:checked",box).map(function(c){return Number(c.dataset.i)});if(!its.length){msg.textContent="Marque ao menos um item.";return}
+    te.disabled=true;msg.style.color="";msg.textContent="Testando no Google (nada será alterado)…";
+    api("/api/google/sugestoes/"+id+"/testar",{method:"POST",body:{itens:its}}).then(function(d){if(!d.ok)throw new Error(d.error);msg.style.color="var(--green)";msg.textContent="✓ O Google aceitou tudo. Nada foi alterado ainda."})
+      .catch(function(err){msg.style.color="var(--red)";msg.textContent=err.message}).then(function(){te.disabled=false});return}
   var ap=e.target.closest("[data-aplicar]");if(!ap)return;
   var marcados=$$("input[data-i]:checked",box);var itens=marcados.map(function(c){return Number(c.dataset.i)});
   if(!itens.length){msg.textContent="Marque ao menos um item.";return}

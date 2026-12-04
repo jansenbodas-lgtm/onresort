@@ -29,7 +29,10 @@
   //   LEAD_WEBHOOK_URL (opcional), META_TEST_EVENT_CODE (opcional)
   "vars": {
     // conta do Google Ads (JBI) que recebe as conversões das etapas do CRM
-    "GOOGLE_ADS_CUSTOMER_ID": "5221729215"
+    "GOOGLE_ADS_CUSTOMER_ID": "5221729215",
+    // conta de anúncios da Meta (JANSEN&BODAS 1) do Relatório e das Sugestões Meta;
+    // o acesso vem do Secret META_ADS_TOKEN (usuário do sistema com ads_read e ads_management)
+    "META_AD_ACCOUNT_ID": "222356023978895"
   },
   //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN (Secrets) ligam o envio ao Google Ads
   "keep_vars": true,

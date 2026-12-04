@@ -7,6 +7,7 @@
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
+import { metaAdsEnabled, relatorioMeta, analiseMeta, listarSugestoesMeta, criarSugestaoMeta, aplicarSugestaoMeta, recusarSugestaoMeta } from "./metaads.js";
 import { listarSugestoes, criarSugestao, aplicarSugestao, recusarSugestao } from "./sugestoes.js";
 import { enviarEtapaGoogle, googleEnabled, buscarConversoes, relatorioGoogle, analiseCampanha } from "./google.js";
 
@@ -216,6 +217,86 @@ async function googleReenviar(url, env) {
     }
   }
   return json({ ok: true, ...resumo });
+}
+
+// período (datas de Brasília) a partir de ?periodo=hoje|ontem ou ?dias=N
+function periodoSP(url) {
+  const hoje = diaSP(new Date().toISOString()), ontem = diaSP(new Date(Date.now() - 86400000).toISOString());
+  const periodo = url.searchParams.get("periodo");
+  const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias") || "30", 10) || 30, 1), 90);
+  let de, ate;
+  if (periodo === "hoje") { de = ate = hoje; }
+  else if (periodo === "ontem") { de = ate = ontem; }
+  else { de = diaSP(new Date(Date.now() - (dias - 1) * 86400000).toISOString()); ate = hoje; }
+  return { de, ate, hoje, desde: new Date(`${de}T00:00:00-03:00`).toISOString(), ateFim: new Date(`${ate}T23:59:59.999-03:00`).toISOString() };
+}
+const ORIGEM_META = ["facebook", "fb", "instagram", "ig", "meta", "facebook_ads", "facebookads", "an", "msg"];
+function contaLead(alvo, l) {
+  alvo.leads++;
+  if (ETAPAS_QUALIFICADAS.includes(l.stage)) alvo.qualificados++;
+  if (STAGES.indexOf(l.stage) >= STAGES.indexOf("visita_marcada") && ETAPAS_QUALIFICADAS.includes(l.stage)) alvo.visitas++;
+  if (["negociacao", "proposta", "venda"].includes(l.stage)) alvo.propostas++;
+  if (l.stage === "venda") { alvo.vendas++; alvo.valor_vendas += Number(l.valor) || 0; }
+}
+
+// Relatório Meta: gasto de cada campanha × qualidade dos leads no CRM.
+// O lead é ligado à campanha pelo utm_campaign do link (nome ou ID da campanha da Meta).
+async function metaRelatorio(url, env) {
+  if (!metaAdsEnabled(env)) return json({ ok: false, error: "Falta o Secret META_ADS_TOKEN (e a variável META_AD_ACCOUNT_ID) no Worker crm." });
+  const p = periodoSP(url);
+  const emp = slugify(url.searchParams.get("emp") || "");
+  const chave = `meta_relatorio_${p.de}_${p.ate}`;
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT, atualizado_em INTEGER)").run();
+  let rel, quando = Date.now();
+  const cache = await env.DB.prepare("SELECT valor, atualizado_em FROM config WHERE chave = ?").bind(chave).first();
+  if (cache && Date.now() - cache.atualizado_em < (p.ate === p.hoje ? 5 : 20) * 60000 && url.searchParams.get("atualizar") !== "1") { rel = JSON.parse(cache.valor); quando = cache.atualizado_em; }
+  else {
+    try { rel = await relatorioMeta(env, { de: p.de, ate: p.ate }); }
+    catch (err) { return json({ ok: false, error: err.message }); }
+    await env.DB.prepare("INSERT INTO config (chave, valor, atualizado_em) VALUES (?, ?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em")
+      .bind(chave, JSON.stringify(rel), Date.now()).run();
+  }
+  const { results: leads } = await env.DB.prepare(
+    `SELECT id, empreendimento, stage, valor, utm_source, utm_campaign, fbclid, fbc, created_at FROM leads
+     WHERE created_at >= ? AND created_at <= ? AND (fbclid IS NOT NULL AND fbclid <> '' OR lower(coalesce(utm_source,'')) IN (${ORIGEM_META.map(() => "?").join(",")}))`)
+    .bind(p.desde, p.ateFim, ...ORIGEM_META).all();
+  const base = (c) => ({ ...c, leads: 0, qualificados: 0, visitas: 0, propostas: 0, vendas: 0, valor_vendas: 0 });
+  const porId = {}, porNome = {};
+  rel.campanhas.forEach((c) => { porId[c.id] = base(c); porNome[String(c.nome).trim().toLowerCase()] = porId[c.id]; });
+  const naoId = base({ id: "", nome: "Lead da Meta sem campanha identificada (falta o parâmetro de URL)", custo: 0, cliques: 0, leads_meta: 0 });
+  for (const l of leads) {
+    if (emp && l.empreendimento !== emp) continue;
+    const u = String(l.utm_campaign || "").trim();
+    contaLead(porId[u] || porNome[u.toLowerCase()] || naoId, l);
+  }
+  const campanhas = Object.values(porId).concat(naoId.leads ? [naoId] : []).map((c) => ({
+    ...c,
+    custo_por_lead: c.id && c.leads ? Math.round(c.custo / c.leads * 100) / 100 : null,
+    custo_por_qualificado: c.id && c.qualificados ? Math.round(c.custo / c.qualificados * 100) / 100 : null
+  })).sort((a, b) => b.custo - a.custo);
+  const tot = campanhas.reduce((t, c) => { for (const k of ["custo", "cliques", "leads_meta", "leads", "qualificados", "visitas", "propostas", "vendas"]) t[k] += Number(c[k]) || 0; return t; },
+    { custo: 0, cliques: 0, leads_meta: 0, leads: 0, qualificados: 0, visitas: 0, propostas: 0, vendas: 0 });
+  tot.custo = Math.round(tot.custo * 100) / 100;
+  return json({ ok: true, de: p.de, ate: p.ate, conta: rel.conta, empreendimento: emp || null, atualizado_em: quando, totais: tot, campanhas, publico: rel.publico, posicoes: rel.posicoes });
+}
+async function handleMeta(parts, m, request, env, url) {
+  if (!metaAdsEnabled(env)) return json({ ok: false, error: "Falta o Secret META_ADS_TOKEN (e a variável META_AD_ACCOUNT_ID) no Worker crm." });
+  try {
+    if (parts[1] === "relatorio" && m === "GET") return metaRelatorio(url, env);
+    if (parts[1] === "analise" && m === "GET") { const p = periodoSP(url); return json({ ok: true, ...(await analiseMeta(env, url.searchParams.get("campanha") || "", p)) }); }
+    if (parts[1] === "sugestoes") {
+      if (parts.length === 2 && m === "GET") return json(await listarSugestoesMeta(env));
+      if (parts.length === 2 && m === "POST") return json(await criarSugestaoMeta(env, await readBody(request)), 201);
+      const sid = Number(parts[2]);
+      if (!Number.isInteger(sid) || sid <= 0) return json({ ok: false, error: "ID inválido." }, 400);
+      if (parts[3] === "aplicar" && m === "POST") { const b = await readBody(request); return json(await aplicarSugestaoMeta(env, sid, b.itens)); }
+      if (parts[3] === "testar" && m === "POST") { const b = await readBody(request); return json(await aplicarSugestaoMeta(env, sid, b.itens, { soTeste: true })); }
+      if (parts[3] === "recusar" && m === "POST") return json(await recusarSugestaoMeta(env, sid));
+    }
+    return json({ ok: false, error: "Rota não encontrada." }, 404);
+  } catch (err) {
+    return json({ ok: false, error: err.message }, 400);
+  }
 }
 
 // Relatório: custo de cada campanha do Google × qualidade dos leads no CRM
@@ -777,6 +858,7 @@ async function handleApi(request, env, url, ctx) {
   if (parts[0] === "imovometro" && m === "GET") return imovometroRelatorio(url, env);
   if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
   if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
+  if (parts[0] === "meta") return handleMeta(parts, m, request, env, url);
   if (parts[0] === "google" && parts[1] === "sugestoes") {
     if (!googleEnabled(env)) return json({ ok: false, error: "Google Ads não configurado no Worker crm." });
     try {

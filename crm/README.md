@@ -16,6 +16,7 @@ Um só CRM para os leads de todos os empreendimentos (ON Resort, Swell, Coupé, 
 - **Meta Ads (Relatório Meta e Sugestões):** gasto, cliques e leads de cada campanha da conta `META_AD_ACCOUNT_ID` (JANSEN&BODAS 1) cruzados com o CRM (leads bons, visitas, vendas), mais idade/gênero e posicionamentos. O lead é ligado à campanha pelo `utm_campaign` do link (nome ou ID da campanha). As Sugestões também aceitam a Meta: pausar/ativar campanha, conjunto ou anúncio e mudar orçamento diário, com teste na Meta (validate_only) antes de aplicar.
   - Secret `META_ADS_TOKEN`: token de usuário do sistema com `ads_read` e `ads_management` (o `Apimeta` só envia eventos).
   - Parâmetros de URL nos anúncios: `utm_source=facebook&utm_medium=paid&utm_campaign={{campaign.name}}&utm_term={{adset.name}}&utm_content={{ad.name}}`
+- **Acessos do site:** botão no topo do painel. Mostra visitas, páginas vistas, imóveis vistos e cliques em contato do portal apartamentos.lancamentobarra.com.br (hoje, 7, 30, 90 dias ou 12 meses), gráfico por dia e o ranking dos imóveis mais clicados. Lê a tabela `acessos` do banco `apartamentos-crm` (binding `OLD_APARTAMENTOS`); os nomes vêm do `data.js` do portal.
 - **CSV Google Ads:** exporta as mesmas conversões off-line para upload manual, se preferir.
 
 ## Deploy (Workers Builds)

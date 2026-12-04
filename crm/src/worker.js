@@ -2,6 +2,7 @@
 // - "/"                    painel (login padrão admin/admin; CRM_SENHA substitui a senha)
 // - POST /api/leads        público (landing pages enviam leads com "empreendimento")
 // - /api/leads...          leitura, edição, notas, CSV e CSV Google Ads (com login)
+// - /api/acessos          acessos do portal apartamentos e ranking dos imóveis (com login)
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
@@ -785,6 +786,29 @@ async function migrar(env) {
   return json({ ok: true, relatorio });
 }
 
+/* ---------- Acessos do portal apartamentos (tabela "acessos" do banco apartamentos-crm) ---------- */
+const diaBR = (d = new Date()) => new Date(d.getTime() - 3 * 3600e3).toISOString().slice(0, 10);
+async function acessosSite(url, env) {
+  const db = env.OLD_APARTAMENTOS;
+  if (!db) return json({ ok: false, error: "Banco do portal (apartamentos-crm) não está ligado ao CRM." });
+  const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias"), 10) || 30, 1), 730);
+  const de = diaBR(new Date(Date.now() - (dias - 1) * 864e5)), ate = diaBR();
+  let results = [];
+  try { ({ results } = await db.prepare("SELECT dia, tipo, slug, n FROM acessos WHERE dia >= ? AND dia <= ?").bind(de, ate).all()); }
+  catch { results = []; } // tabela ainda não criada (nenhuma visita)
+  const zero = () => ({ visita: 0, pagina: 0, produto: 0, contato: 0 });
+  const totais = zero(), porDia = {}, rank = {};
+  for (const r of results) {
+    if (!(r.tipo in totais)) continue;
+    totais[r.tipo] += r.n;
+    (porDia[r.dia] || (porDia[r.dia] = zero()))[r.tipo] += r.n;
+    if (r.slug && (r.tipo === "produto" || r.tipo === "contato")) (rank[r.slug] || (rank[r.slug] = { slug: r.slug, produto: 0, contato: 0 }))[r.tipo] += r.n;
+  }
+  const serie = [];
+  for (let i = dias - 1; i >= 0; i--) { const d = diaBR(new Date(Date.now() - i * 864e5)); serie.push({ dia: d, ...(porDia[d] || zero()) }); }
+  return json({ ok: true, de, ate, dias, totais, serie, ranking: Object.values(rank).sort((a, b) => b.produto - a.produto || b.contato - a.contato) });
+}
+
 async function handleApi(request, env, url, ctx) {
   if (!env.DB) return json({ ok: false, error: "Banco de dados não configurado (binding DB)." }, 500);
   await ensureSchema(env.DB);
@@ -798,6 +822,7 @@ async function handleApi(request, env, url, ctx) {
   if (!admin) return unauthorized();
 
   if (parts[0] === "migrar" && m === "POST") return migrar(env);
+  if (parts[0] === "acessos" && m === "GET") return acessosSite(url, env);
   if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
   if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
   if (parts[0] === "meta") return handleMeta(parts, m, request, env, url);

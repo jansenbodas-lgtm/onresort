@@ -141,6 +141,13 @@ dialog h3{margin:0 0 12px;font-weight:500}
 .outros button{background:none;border:0;padding:0;color:var(--orange-d);font-weight:600;text-decoration:underline;cursor:pointer}
 #dlgEmp{width:min(860px,96vw)}
 #dlgRel{width:min(1100px,97vw)}
+#dlgAcs{width:min(900px,97vw)}
+.acs-chart{display:flex;align-items:flex-end;gap:2px;height:130px;border-bottom:1px solid var(--line);margin-top:4px}
+.acs-chart div{flex:1;min-width:2px;background:var(--teal);border-radius:3px 3px 0 0}
+.acs-chart div:hover{background:var(--orange)}
+.acs-x{display:flex;justify-content:space-between;font-size:12px;color:var(--ink2);margin-top:3px}
+.acs-bar{height:5px;border-radius:3px;background:var(--stone);margin-top:4px;overflow:hidden}.acs-bar i{display:block;height:100%;background:var(--teal)}
+.acs-t td:nth-child(2),.acs-t th:nth-child(2){text-align:left;white-space:normal}
 #dlgSug{width:min(860px,97vw)}
 .sug{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px;background:#fff}
 .sug h4{margin:0 0 2px;font-size:15.5px}.sug .small{margin-bottom:8px}
@@ -186,6 +193,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <a class="btn btn-g" id="csvGoogle" href="/api/leads?formato=google" title="Conversões off-line (gclid) para enviar ao Google Ads: Metas > Conversões > Uploads">CSV Google Ads</a>
   <button class="btn btn-g" id="sugBtn" title="Mudanças sugeridas para as campanhas do Google Ads (só aplicam com a sua confirmação)">Sugestões Google<span class="badge" id="sugN" hidden></span></button>
   <button class="btn btn-g" id="relBtn" title="Gasto de cada campanha do Google × qualidade dos leads no CRM">Relatório Google</button>
+  <button class="btn btn-g" id="acsBtn" title="Visitas do portal apartamentos e imóveis mais clicados">Acessos do site</button>
   <button class="btn btn-g" id="empBtn">Empreendimentos</button>
   <button class="btn btn-o" id="newLead">+ Novo lead</button>
 </header>
@@ -256,6 +264,12 @@ dialog h3{margin:0 0 12px;font-weight:500}
     <button class="btn btn-l" id="relAtualizar">Atualizar agora</button><button class="btn btn-l" id="relCopiar" title="Copia o relatório em texto para colar na conversa com o Claude">Copiar para análise</button>
     <span class="small" id="relInfo"></span><span class="sp" style="flex:1"></span><button class="btn btn-l" id="relClose">Fechar</button></div>
   <div id="relBody"><p class="small">Carregando…</p></div>
+</dialog>
+<dialog id="dlgAcs">
+  <h3>Acessos do site · portal apartamentos</h3>
+  <div class="rel-top"><select id="acsDias"><option value="1">Hoje</option><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="90">Últimos 90 dias</option><option value="365">Últimos 12 meses</option></select>
+    <span class="small" id="acsInfo"></span><span class="sp" style="flex:1"></span><button class="btn btn-l" id="acsClose">Fechar</button></div>
+  <div id="acsBody"><p class="small">Carregando…</p></div>
 </dialog>
 <dialog id="dlgEmp">
   <h3>Empreendimentos</h3>
@@ -568,6 +582,29 @@ $("#relDias").onchange=function(){relLoad(false)};
 $("#relAtualizar").onclick=function(){relLoad(true)};
 $("#relClose").onclick=function(){$("#dlgRel").close()};
 $("#relCopiar").onclick=function(){if(!relDados)return;var t=relTexto(relDados);(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast("Relatório copiado. Cole na conversa com o Claude.")}).catch(function(){prompt("Copie o texto:",t)})};
+/* Acessos do portal apartamentos (visitas e imóveis mais clicados) */
+var acsSeq=0,acsNomes=null;
+function acsCarregarNomes(){if(acsNomes)return Promise.resolve(acsNomes);return new Promise(function(ok){var sc=document.createElement("script");sc.src="https://apartamentos.lancamentobarra.com.br/data.js";
+  sc.onload=function(){acsNomes={};(window.EMPREENDIMENTOS||[]).forEach(function(e){acsNomes[e.slug]={nome:e.nome+(e.assinatura?" "+e.assinatura:""),bairro:e.bairro||""}});ok(acsNomes)};
+  sc.onerror=function(){acsNomes={};ok(acsNomes)};document.head.appendChild(sc)})}
+function acsLoad(){var seq=++acsSeq,n=function(v){return Number(v||0).toLocaleString("pt-BR")},d8=function(d){return d.split("-").reverse().join("/")};
+  $("#acsBody").innerHTML='<p class="small">Carregando…</p>';$("#acsInfo").textContent="";
+  Promise.all([api("/api/acessos?dias="+$("#acsDias").value),acsCarregarNomes()]).then(function(r){if(seq!==acsSeq)return;var d=r[0],nm=r[1],t=d.totais;
+    $("#acsInfo").textContent=d.de===d.ate?"Hoje, "+d8(d.ate):d8(d.de)+" a "+d8(d.ate);
+    var k=[["Visitas",n(t.visita)],["Páginas vistas",n(t.pagina)],["Imóveis vistos",n(t.produto)],["Cliques em contato",n(t.contato)],["Contato / visita",t.visita?Math.round(t.contato/t.visita*100)+"%":"—"]];
+    var h='<div class="rel-kpis">'+k.map(function(x){return'<div><b>'+x[1]+'</b><span>'+x[0]+'</span></div>'}).join("")+'</div>';
+    var mx=Math.max.apply(null,[1].concat(d.serie.map(function(x){return x.visita})));
+    h+='<div class="small"><b>Visitas por dia</b> · <span id="acsTip">passe o mouse ou toque numa barra</span></div><div class="acs-chart">'+d.serie.map(function(x,i){return'<div data-i="'+i+'" style="height:'+Math.max(x.visita?3:0,x.visita/mx*100)+'%" title="'+d8(x.dia)+': '+x.visita+' visitas"></div>'}).join("")+'</div><div class="acs-x"><span>'+d8(d.serie[0].dia)+'</span><span>'+d8(d.serie[d.serie.length-1].dia)+'</span></div>';
+    var top=Math.max.apply(null,[1].concat(d.ranking.map(function(x){return x.produto})));
+    h+='<h3 style="margin:16px 0 8px;font-size:16px">Imóveis mais clicados</h3><div style="overflow:auto;max-height:46vh"><table class="rel-t acs-t"><thead><tr><th>#</th><th>Imóvel</th><th>Acessos</th><th>Contatos</th><th>Contato / acesso</th></tr></thead><tbody>'+
+      (d.ranking.length?d.ranking.map(function(x,i){var e=nm[x.slug]||{nome:x.slug,bairro:""};return'<tr><td>'+(i+1)+'º</td><td><b>'+esc(e.nome)+'</b>'+(e.bairro?'<div class="small">'+esc(e.bairro)+'</div>':"")+'<div class="acs-bar"><i style="width:'+(x.produto/top*100)+'%"></i></div></td><td><b>'+n(x.produto)+'</b></td><td>'+n(x.contato)+'</td><td>'+(x.produto?Math.round(x.contato/x.produto*100)+"%":"—")+'</td></tr>'}).join(""):'<tr><td colspan="5" style="text-align:left" class="small">Ainda não há acessos neste período.</td></tr>')+'</tbody></table></div>';
+    h+='<p class="small" style="margin-top:10px">Contagem do portal apartamentos.lancamentobarra.com.br, sem dados pessoais e sem robôs. Começou em 04/12/2026.</p>';
+    $("#acsBody").innerHTML=h;
+    $("#acsBody").querySelectorAll(".acs-chart div").forEach(function(b){b.onmouseenter=b.onclick=function(){var x=d.serie[+b.dataset.i];$("#acsTip").textContent=d8(x.dia)+": "+n(x.visita)+" visitas · "+n(x.pagina)+" páginas · "+n(x.produto)+" imóveis vistos · "+n(x.contato)+" contatos"}})
+  }).catch(function(err){if(seq!==acsSeq)return;$("#acsBody").innerHTML='<p class="small" style="color:var(--red)">Erro: '+esc(err.message)+'</p>'})}
+$("#acsBtn").onclick=function(){$("#dlgAcs").showModal();acsLoad()};
+$("#acsDias").onchange=acsLoad;
+$("#acsClose").onclick=function(){$("#dlgAcs").close()};
 $("#empBtn").onclick=function(){empRows();$("#dlgEmp").showModal()};
 $("#empClose").onclick=function(){$("#dlgEmp").close()};
 $("#googleBtn").onclick=function(){var b=this;b.disabled=true;$("#migrarRes").textContent="Conectando ao Google Ads…";
@@ -584,7 +621,7 @@ $("#empAdd").addEventListener("submit",function(e){e.preventDefault();var f=e.ta
 $("#empAdd [name=nome]").addEventListener("input",function(e){var s=$("#empAdd [name=slug]");if(!s.dataset.touched)s.value=e.target.value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,40)});
 $("#empAdd [name=slug]").addEventListener("input",function(e){e.target.dataset.touched=1});
 $("#reload").onclick=load;
-setInterval(function(){if($("#drawer").hidden&&!$("#dlgNew").open&&!$("#dlgEmp").open&&!$("#dlgNeg").open&&!$("#dlgRel").open&&!$("#dlgSug").open)load()},60000);
+setInterval(function(){if($("#drawer").hidden&&!$("#dlgNew").open&&!$("#dlgEmp").open&&!$("#dlgNeg").open&&!$("#dlgRel").open&&!$("#dlgSug").open&&!$("#dlgAcs").open)load()},60000);
 load();
 })();
 </script>

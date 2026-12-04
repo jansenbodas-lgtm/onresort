@@ -3,6 +3,7 @@
 // - POST /api/leads        público (landing pages enviam leads com "empreendimento")
 // - /api/leads...          leitura, edição, notas, CSV e CSV Google Ads (com login)
 // - /api/acessos          acessos do portal apartamentos e ranking dos imóveis (com login)
+// - /api/imovometro       relatório do Imovômetro do portal: entrada, mensal, renda, idade (com login)
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
@@ -728,6 +729,37 @@ async function acessosSite(url, env) {
   return json({ ok: true, de, ate, dias, totais, serie, ranking: Object.values(rank).sort((a, b) => b.produto - a.produto || b.contato - a.contato) });
 }
 
+/* ---------- Imovômetro do portal apartamentos (tabela "imo_sim": números de cada simulação, sem dados pessoais) ---------- */
+async function imovometroRelatorio(url, env) {
+  const db = env.OLD_APARTAMENTOS;
+  if (!db) return json({ ok: false, error: "Banco do portal (apartamentos-crm) não está ligado ao CRM." });
+  const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias"), 10) || 30, 1), 730);
+  const de = diaBR(new Date(Date.now() - (dias - 1) * 864e5)), ate = diaBR();
+  let sims = [], ac = [];
+  try { ({ results: sims } = await db.prepare("SELECT criado_em, dia, sessao, ent, men, sem, fgts, renda, idade, conjuge, n_res, n_ok, top FROM imo_sim WHERE dia >= ? AND dia <= ? ORDER BY id DESC LIMIT 20000").bind(de, ate).all()); } catch { sims = []; }
+  try { ({ results: ac } = await db.prepare("SELECT tipo, SUM(n) n FROM acessos WHERE dia >= ? AND dia <= ? AND tipo IN ('imovometro','imo_contato','visita') GROUP BY tipo").bind(de, ate).all()); } catch { ac = []; }
+  const acn = Object.fromEntries(ac.map((r) => [r.tipo, r.n]));
+  const vals = (k) => sims.map((x) => x[k]).filter((v) => v > 0).sort((a, b) => a - b);
+  const resumo = (k) => { const v = vals(k); if (!v.length) return { n: 0 }; const md = v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+    return { n: v.length, media: Math.round(v.reduce((a, b) => a + b, 0) / v.length), mediana: Math.round(md), min: v[0], max: v[v.length - 1] }; };
+  const faixas = (k, cortes, rot) => { const v = vals(k), out = cortes.map((c, i) => ({ faixa: rot(i), n: 0 })); out.push({ faixa: rot(cortes.length), n: 0 });
+    for (const x of v) { let i = cortes.findIndex((c) => x < c); if (i < 0) i = cortes.length; out[i].n++; } return out; };
+  const mil = (v) => v >= 1e6 ? "R$ " + (v / 1e6).toLocaleString("pt-BR") + " mi" : "R$ " + Math.round(v / 1e3) + " mil";
+  const rotMoeda = (c) => (i) => i === 0 ? "até " + mil(c[0]) : i === c.length ? "acima de " + mil(c[c.length - 1]) : mil(c[i - 1]) + " a " + mil(c[i]);
+  const cE = [50e3, 100e3, 200e3, 400e3, 800e3], cM = [2e3, 4e3, 7e3, 12e3, 20e3], cR = [5e3, 10e3, 20e3, 40e3, 80e3], cI = [30, 40, 50, 60];
+  const top = {};
+  for (const x of sims) { let t = []; try { t = JSON.parse(x.top || "[]"); } catch {} for (const id of t) top[id] = (top[id] || 0) + 1; }
+  const pessoas = new Set(sims.map((x) => x.sessao).filter(Boolean)).size;
+  return json({ ok: true, de, ate, dias,
+    totais: { visitas_site: acn.visita || 0, viram_imovometro: acn.imovometro || 0, simulacoes: sims.length, pessoas, contatos: acn.imo_contato || 0,
+      com_fgts: sims.filter((x) => x.fgts > 0).length, com_conjuge: sims.filter((x) => x.conjuge).length, sem_resultado: sims.filter((x) => !x.n_ok).length },
+    resumo: { ent: resumo("ent"), men: resumo("men"), sem: resumo("sem"), fgts: resumo("fgts"), renda: resumo("renda"), idade: resumo("idade") },
+    faixas: { ent: faixas("ent", cE, rotMoeda(cE)), men: faixas("men", cM, rotMoeda(cM)), renda: faixas("renda", cR, rotMoeda(cR)),
+      idade: faixas("idade", cI, (i) => i === 0 ? "até 29 anos" : i === cI.length ? "60 anos ou mais" : cI[i - 1] + " a " + (cI[i] - 1) + " anos") },
+    imoveis: Object.entries(top).map(([id, n]) => ({ id, n })).sort((a, b) => b.n - a.n).slice(0, 15),
+    ultimas: sims.slice(0, 100).map((x) => ({ em: x.criado_em, ent: x.ent, men: x.men, sem: x.sem, fgts: x.fgts, renda: x.renda, idade: x.idade, conjuge: !!x.conjuge, n_ok: x.n_ok })) });
+}
+
 async function handleApi(request, env, url, ctx) {
   if (!env.DB) return json({ ok: false, error: "Banco de dados não configurado (binding DB)." }, 500);
   await ensureSchema(env.DB);
@@ -742,6 +774,7 @@ async function handleApi(request, env, url, ctx) {
 
   if (parts[0] === "migrar" && m === "POST") return migrar(env);
   if (parts[0] === "acessos" && m === "GET") return acessosSite(url, env);
+  if (parts[0] === "imovometro" && m === "GET") return imovometroRelatorio(url, env);
   if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
   if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
   if (parts[0] === "google" && parts[1] === "sugestoes") {

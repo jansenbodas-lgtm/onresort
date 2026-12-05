@@ -820,7 +820,7 @@ async function imovometroRelatorio(url, env) {
   const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias"), 10) || 30, 1), 730);
   const de = diaBR(new Date(Date.now() - (dias - 1) * 864e5)), ate = diaBR();
   let sims = [], ac = [];
-  try { ({ results: sims } = await db.prepare("SELECT criado_em, dia, sessao, ent, men, sem, fgts, renda, idade, conjuge, n_res, n_ok, top FROM imo_sim WHERE dia >= ? AND dia <= ? ORDER BY id DESC LIMIT 20000").bind(de, ate).all()); } catch { sims = []; }
+  try { ({ results: sims } = await db.prepare("SELECT * FROM imo_sim WHERE dia >= ? AND dia <= ? ORDER BY id DESC LIMIT 20000").bind(de, ate).all()); } catch { sims = []; }
   try { ({ results: ac } = await db.prepare("SELECT tipo, SUM(n) n FROM acessos WHERE dia >= ? AND dia <= ? AND tipo IN ('imovometro','imo_contato','visita') GROUP BY tipo").bind(de, ate).all()); } catch { ac = []; }
   const acn = Object.fromEntries(ac.map((r) => [r.tipo, r.n]));
   const vals = (k) => sims.map((x) => x[k]).filter((v) => v > 0).sort((a, b) => a - b);
@@ -834,14 +834,23 @@ async function imovometroRelatorio(url, env) {
   const top = {};
   for (const x of sims) { let t = []; try { t = JSON.parse(x.top || "[]"); } catch {} for (const id of t) top[id] = (top[id] || 0) + 1; }
   const pessoas = new Set(sims.map((x) => x.sessao).filter(Boolean)).size;
+  // o que a pessoa procura: na planta, pronto ou os dois (simulações antigas, sem a pergunta, ficam como "não informado")
+  const med = (arr) => { const v = arr.filter((x) => x > 0).sort((a, b) => a - b); if (!v.length) return 0; return Math.round(v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2); };
+  const procura = ["planta", "pronto", "ambos", ""].map((tp) => {
+    const g = sims.filter((x) => (x.tipo || "") === tp);
+    return { tipo: tp || "nao_informado", simulacoes: g.length, pessoas: new Set(g.map((x) => x.sessao).filter(Boolean)).size,
+      ent: med(g.map((x) => x.ent)), men: med(g.map((x) => x.men)), renda: med(g.map((x) => x.renda)), idade: med(g.map((x) => x.idade)),
+      sem_resultado: g.filter((x) => !x.n_ok).length };
+  }).filter((x) => x.simulacoes);
   return json({ ok: true, de, ate, dias,
     totais: { visitas_site: acn.visita || 0, viram_imovometro: acn.imovometro || 0, simulacoes: sims.length, pessoas, contatos: acn.imo_contato || 0,
       com_fgts: sims.filter((x) => x.fgts > 0).length, com_conjuge: sims.filter((x) => x.conjuge).length, sem_resultado: sims.filter((x) => !x.n_ok).length },
     resumo: { ent: resumo("ent"), men: resumo("men"), sem: resumo("sem"), fgts: resumo("fgts"), renda: resumo("renda"), idade: resumo("idade") },
     faixas: { ent: faixas("ent", cE, rotMoeda(cE)), men: faixas("men", cM, rotMoeda(cM)), renda: faixas("renda", cR, rotMoeda(cR)),
       idade: faixas("idade", cI, (i) => i === 0 ? "até 29 anos" : i === cI.length ? "60 anos ou mais" : cI[i - 1] + " a " + (cI[i] - 1) + " anos") },
+    procura,
     imoveis: Object.entries(top).map(([id, n]) => ({ id, n })).sort((a, b) => b.n - a.n).slice(0, 15),
-    ultimas: sims.slice(0, 100).map((x) => ({ em: x.criado_em, ent: x.ent, men: x.men, sem: x.sem, fgts: x.fgts, renda: x.renda, idade: x.idade, conjuge: !!x.conjuge, n_ok: x.n_ok })) });
+    ultimas: sims.slice(0, 100).map((x) => ({ em: x.criado_em, tipo: x.tipo || "", ent: x.ent, men: x.men, sem: x.sem, fgts: x.fgts, renda: x.renda, idade: x.idade, conjuge: !!x.conjuge, n_ok: x.n_ok })) });
 }
 
 async function handleApi(request, env, url, ctx) {

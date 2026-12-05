@@ -797,17 +797,20 @@ async function acessosSite(url, env) {
   let results = [];
   try { ({ results } = await db.prepare("SELECT dia, tipo, slug, n FROM acessos WHERE dia >= ? AND dia <= ?").bind(de, ate).all()); }
   catch { results = []; } // tabela ainda não criada (nenhuma visita)
-  const zero = () => ({ visita: 0, pagina: 0, produto: 0, contato: 0 });
-  const totais = zero(), porDia = {}, rank = {};
+  const zero = () => ({ visita: 0, pagina: 0, produto: 0, contato: 0, lead: 0 });
+  const totais = zero(), porDia = {}, rank = {}, rankDia = {};
+  const somaRank = (alvo, r) => { (alvo[r.slug] || (alvo[r.slug] = { slug: r.slug, produto: 0, contato: 0, lead: 0 }))[r.tipo] += r.n; };
   for (const r of results) {
     if (!(r.tipo in totais)) continue;
     totais[r.tipo] += r.n;
     (porDia[r.dia] || (porDia[r.dia] = zero()))[r.tipo] += r.n;
-    if (r.slug && (r.tipo === "produto" || r.tipo === "contato")) (rank[r.slug] || (rank[r.slug] = { slug: r.slug, produto: 0, contato: 0 }))[r.tipo] += r.n;
+    if (r.slug && (r.tipo === "produto" || r.tipo === "contato" || r.tipo === "lead")) { somaRank(rank, r); somaRank(rankDia[r.dia] || (rankDia[r.dia] = {}), r); }
   }
+  const ordena = (o) => Object.values(o).sort((a, b) => b.produto - a.produto || b.contato - a.contato || b.lead - a.lead);
   const serie = [];
   for (let i = dias - 1; i >= 0; i--) { const d = diaBR(new Date(Date.now() - i * 864e5)); serie.push({ dia: d, ...(porDia[d] || zero()) }); }
-  return json({ ok: true, de, ate, dias, totais, serie, ranking: Object.values(rank).sort((a, b) => b.produto - a.produto || b.contato - a.contato) });
+  const rankingPorDia = Object.fromEntries(Object.entries(rankDia).map(([d, o]) => [d, ordena(o)]));
+  return json({ ok: true, de, ate, dias, totais, serie, ranking: ordena(rank), rankingPorDia });
 }
 
 /* ---------- Imovômetro do portal apartamentos (tabela "imo_sim": números de cada simulação, sem dados pessoais) ---------- */

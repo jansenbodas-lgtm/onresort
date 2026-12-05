@@ -662,20 +662,30 @@ function imoLoad(){var seq=++acsSeq,n=function(v){return Number(v||0).toLocaleSt
   }).catch(function(err){if(seq!==acsSeq)return;$("#acsBody").innerHTML='<p class="small" style="color:var(--red)">Erro: '+esc(err.message)+'</p>'})}
 function acsAtual(){return acsAba==="imo"?imoLoad():acsLoad()}
 $("#acsAba").onclick=function(e){var b=e.target.closest("button");if(!b)return;acsAba=b.dataset.aba;[].forEach.call(this.children,function(x){x.classList.toggle("on",x===b)});acsAtual()};
-function acsLoad(){var seq=++acsSeq,n=function(v){return Number(v||0).toLocaleString("pt-BR")},d8=function(d){return d.split("-").reverse().join("/")};
+function acsLoad(){var seq=++acsSeq,n=function(v){return Number(v||0).toLocaleString("pt-BR")},d8=function(d){return d.split("-").reverse().join("/")},pc=function(a,b){return b?Math.round(a/b*100)+"%":"—"};
   $("#acsBody").innerHTML='<p class="small">Carregando…</p>';$("#acsInfo").textContent="";
-  Promise.all([api("/api/acessos?dias="+$("#acsDias").value),acsCarregarNomes()]).then(function(r){if(seq!==acsSeq)return;var d=r[0],nm=r[1],t=d.totais;
+  Promise.all([api("/api/acessos?dias="+$("#acsDias").value),acsCarregarNomes()]).then(function(r){if(seq!==acsSeq)return;var d=r[0],nm=r[1],t=d.totais,dia="";
     $("#acsInfo").textContent=d.de===d.ate?"Hoje, "+d8(d.ate):d8(d.de)+" a "+d8(d.ate);
-    var k=[["Visitas",n(t.visita)],["Páginas vistas",n(t.pagina)],["Imóveis vistos",n(t.produto)],["Cliques em contato",n(t.contato)],["Contato / visita",t.visita?Math.round(t.contato/t.visita*100)+"%":"—"]];
+    var k=[["Visitas",n(t.visita)],["Páginas vistas",n(t.pagina)],["Imóveis vistos",n(t.produto)],["Cliques em contato",n(t.contato)],["Formulários enviados (leads)",n(t.lead)],["Abriram e não enviaram",n(Math.max(0,t.contato-t.lead))],["Lead / visita",pc(t.lead,t.visita)]];
     var h='<div class="rel-kpis">'+k.map(function(x){return'<div><b>'+x[1]+'</b><span>'+x[0]+'</span></div>'}).join("")+'</div>';
+    h+='<div class="small" style="margin:-4px 0 10px"><b>Clique em contato</b> = a pessoa clicou em WhatsApp, tabela ou plantas e o formulário abriu. O lead só cai no CRM quando ela preenche e envia (<b>formulário enviado</b>). Formulários contados desde 05/12/2026.</div>';
     var mx=Math.max.apply(null,[1].concat(d.serie.map(function(x){return x.visita})));
-    h+='<div class="small"><b>Visitas por dia</b> · <span id="acsTip">passe o mouse ou toque numa barra</span></div><div class="acs-chart">'+d.serie.map(function(x,i){return'<div data-i="'+i+'" style="height:'+Math.max(x.visita?3:0,x.visita/mx*100)+'%" title="'+d8(x.dia)+': '+x.visita+' visitas"></div>'}).join("")+'</div><div class="acs-x"><span>'+d8(d.serie[0].dia)+'</span><span>'+d8(d.serie[d.serie.length-1].dia)+'</span></div>';
-    var top=Math.max.apply(null,[1].concat(d.ranking.map(function(x){return x.produto})));
-    h+='<h3 style="margin:16px 0 8px;font-size:16px">Imóveis mais clicados</h3><div style="overflow:auto;max-height:46vh"><table class="rel-t acs-t"><thead><tr><th>#</th><th>Imóvel</th><th>Acessos</th><th>Contatos</th><th>Contato / acesso</th></tr></thead><tbody>'+
-      (d.ranking.length?d.ranking.map(function(x,i){var e=nm[x.slug]||{nome:x.slug,bairro:""};return'<tr><td>'+(i+1)+'º</td><td><b>'+esc(e.nome)+'</b>'+(e.bairro?'<div class="small">'+esc(e.bairro)+'</div>':"")+'<div class="acs-bar"><i style="width:'+(x.produto/top*100)+'%"></i></div></td><td><b>'+n(x.produto)+'</b></td><td>'+n(x.contato)+'</td><td>'+(x.produto?Math.round(x.contato/x.produto*100)+"%":"—")+'</td></tr>'}).join(""):'<tr><td colspan="5" style="text-align:left" class="small">Ainda não há acessos neste período.</td></tr>')+'</tbody></table></div>';
+    h+='<div class="small"><b>Visitas por dia</b> · <span id="acsTip">clique numa barra para ver os imóveis daquele dia</span></div><div class="acs-chart">'+d.serie.map(function(x,i){return'<div data-i="'+i+'" style="height:'+Math.max(x.visita?3:0,x.visita/mx*100)+'%" title="'+d8(x.dia)+': '+x.visita+' visitas"></div>'}).join("")+'</div><div class="acs-x"><span>'+d8(d.serie[0].dia)+'</span><span>'+d8(d.serie[d.serie.length-1].dia)+'</span></div>';
+    var dias=d.serie.filter(function(x){return x.produto||x.contato||x.lead}).map(function(x){return x.dia}).reverse();
+    h+='<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0 8px"><h3 style="margin:0;font-size:16px" id="acsRankT">Imóveis mais vistos</h3><span class="sp" style="flex:1"></span><label class="small" for="acsDia">Dia</label><select id="acsDia" style="padding:7px 10px;border:1px solid var(--line);border-radius:8px"><option value="">Período todo</option>'+dias.map(function(x){return'<option value="'+x+'">'+d8(x)+'</option>'}).join("")+'</select></div>';
+    h+='<div style="overflow:auto;max-height:46vh"><table class="rel-t acs-t"><thead><tr><th>#</th><th>Imóvel</th><th>Acessos</th><th>Cliques em contato</th><th>Formulários enviados</th><th>Lead / acesso</th></tr></thead><tbody id="acsRank"></tbody></table></div>';
     h+='<p class="small" style="margin-top:10px">Contagem do portal apartamentos.lancamentobarra.com.br, sem dados pessoais e sem robôs. Começou em 04/12/2026.</p>';
     $("#acsBody").innerHTML=h;
-    $("#acsBody").querySelectorAll(".acs-chart div").forEach(function(b){b.onmouseenter=b.onclick=function(){var x=d.serie[+b.dataset.i];$("#acsTip").textContent=d8(x.dia)+": "+n(x.visita)+" visitas · "+n(x.pagina)+" páginas · "+n(x.produto)+" imóveis vistos · "+n(x.contato)+" contatos"}})
+    function rank(){var lst=dia?(d.rankingPorDia&&d.rankingPorDia[dia])||[]:d.ranking,top=Math.max.apply(null,[1].concat(lst.map(function(x){return x.produto})));
+      $("#acsRankT").textContent=dia?"Imóveis vistos em "+d8(dia):"Imóveis mais vistos no período";
+      $("#acsRank").innerHTML=lst.length?lst.map(function(x,i){var e=nm[x.slug]||{nome:x.slug,bairro:""};return'<tr><td>'+(i+1)+'º</td><td><b>'+esc(e.nome)+'</b>'+(e.bairro?'<div class="small">'+esc(e.bairro)+'</div>':"")+'<div class="acs-bar"><i style="width:'+(x.produto/top*100)+'%"></i></div></td><td><b>'+n(x.produto)+'</b></td><td>'+n(x.contato)+'</td><td>'+n(x.lead)+'</td><td>'+pc(x.lead||0,x.produto)+'</td></tr>'}).join(""):'<tr><td colspan="6" style="text-align:left" class="small">Nenhum imóvel visto '+(dia?"neste dia":"neste período")+'.</td></tr>'}
+    function escolher(v){dia=v;$("#acsDia").value=v;if($("#acsDia").value!==v){var o=document.createElement("option");o.value=v;o.textContent=d8(v);$("#acsDia").appendChild(o);$("#acsDia").value=v}
+      $("#acsBody").querySelectorAll(".acs-chart div").forEach(function(b){b.style.background=dia&&d.serie[+b.dataset.i].dia===dia?"var(--orange)":""});rank()}
+    $("#acsDia").onchange=function(){escolher(this.value)};
+    $("#acsBody").querySelectorAll(".acs-chart div").forEach(function(b){var x=d.serie[+b.dataset.i];
+      b.onmouseenter=function(){$("#acsTip").textContent=d8(x.dia)+": "+n(x.visita)+" visitas · "+n(x.produto)+" imóveis vistos · "+n(x.contato)+" cliques em contato · "+n(x.lead)+" formulários enviados"};
+      b.onclick=function(){b.onmouseenter();escolher(dia===x.dia?"":x.dia)}});
+    rank()
   }).catch(function(err){if(seq!==acsSeq)return;$("#acsBody").innerHTML='<p class="small" style="color:var(--red)">Erro: '+esc(err.message)+'</p>'})}
 $("#acsBtn").onclick=function(){$("#dlgAcs").showModal();acsAtual()};
 $("#acsDias").onchange=acsAtual;

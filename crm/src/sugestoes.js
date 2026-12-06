@@ -24,6 +24,7 @@
 //   sufixo_url          { sufixo }                                sufixo do URL final da campanha (UTMs)
 //   lance_cliques       { cpc_max }                               Maximizar cliques com CPC máximo
 //   publicar            { grupos: [nomes], anuncios_url: [urls], pausar_url: [urls], extensoes: true }
+//   presenca_interesse  {}                                        região: "Presença ou interesse"
 import { gaql, mutate, mutateGeral, customerId } from "./google.js";
 
 const DIAS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
@@ -31,8 +32,8 @@ const DIA_PT = { MONDAY: "seg", TUESDAY: "ter", WEDNESDAY: "qua", THURSDAY: "qui
 const MATCH = ["EXACT", "PHRASE", "BROAD"];
 const MATCH_PT = { EXACT: "exata", PHRASE: "frase", BROAD: "ampla" };
 const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha", "renda_familiar",
-  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar"];
-const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar"];
+  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse"];
+const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse"];
 export const RENDA = {
   INCOME_RANGE_90_UP: "10% mais ricos", INCOME_RANGE_80_90: "11–20%", INCOME_RANGE_70_80: "21–30%", INCOME_RANGE_60_70: "31–40%",
   INCOME_RANGE_50_60: "41–50%", INCOME_RANGE_0_50: "50% de menor renda", INCOME_RANGE_UNDETERMINED: "Desconhecido"
@@ -418,6 +419,10 @@ function normalizarExtra(it, est) {
       if (!(x.cpc_max >= 0.1 && x.cpc_max <= 100)) throw new Error("CPC máximo inválido.");
       x.descricao = `Estratégia de lance: ${est && est.lance ? (LANCE_PT[est.lance] || est.lance) + " → " : ""}Maximizar cliques com CPC máximo de ${brl(x.cpc_max)}`;
       break;
+    case "presenca_interesse":
+      x.antes = est && est.geo;
+      x.descricao = `Região: ${est && est.geo ? (est.geo === "PRESENCE" ? "“Presença” → " : est.geo === "PRESENCE_OR_INTEREST" ? "já está em " : "") : ""}“Presença ou interesse” (inclui quem está em outros lugares e pesquisa ou demonstra interesse pelas regiões da campanha)`;
+      break;
     case "publicar":
       x.grupos = lista(it.grupos, 30);
       x.anuncios_url = lista(it.anuncios_url, 10);
@@ -478,6 +483,9 @@ async function operacoesExtra(env, campanhaId, it, est) {
     case "sufixo_url":
       if ((est.sufixo || "") === it.sufixo) return [];
       return [{ campaignOperation: { update: { resourceName: camp, finalUrlSuffix: it.sufixo }, updateMask: "final_url_suffix" } }];
+    case "presenca_interesse":
+      if (est.geo === "PRESENCE_OR_INTEREST") return [];
+      return [{ campaignOperation: { update: { resourceName: camp, geoTargetTypeSetting: { positiveGeoTargetType: "PRESENCE_OR_INTEREST" } }, updateMask: "geo_target_type_setting.positive_geo_target_type" } }];
     case "lance_cliques":
       return [{ campaignOperation: { update: { resourceName: camp, targetSpend: { cpcBidCeilingMicros: micros(it.cpc_max) } }, updateMask: "target_spend.cpc_bid_ceiling_micros" } }];
     case "publicar": {

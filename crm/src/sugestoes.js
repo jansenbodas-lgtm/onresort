@@ -16,13 +16,23 @@
 //   criar_campanha      campanha de pesquisa completa, criada PAUSADA (ver normalizarCriacao)
 //   renda_familiar      { faixas: { INCOME_RANGE_90_UP: "incluir"|"excluir"|<ajuste em %>, ... } }
 //                       vale para todos os grupos da campanha; "Desconhecido" nunca é excluído
+// Na campanha que já existe (tudo o que é criado nasce PAUSADO; "publicar" ativa depois):
+//   criar_grupo         { nome, cpc?, palavras: [...], negativas?: [...], anuncio: { titulos, descricoes, url_final, caminho1?, caminho2? } }
+//   novo_anuncio        { anuncio, exceto?: [nomes de grupos] }   1 anúncio novo em cada grupo que já existe
+//   adicionar_locais    { locais: ["São Paulo", ...] }            soma às regiões atuais
+//   extensoes           { sitelinks: [{ texto, d1, d2, url }], destaques: [...], snippet: { cabecalho, valores }, telefone }
+//   sufixo_url          { sufixo }                                sufixo do URL final da campanha (UTMs)
+//   lance_cliques       { cpc_max }                               Maximizar cliques com CPC máximo
+//   publicar            { grupos: [nomes], anuncios_url: [urls], pausar_url: [urls], extensoes: true }
 import { gaql, mutate, mutateGeral, customerId } from "./google.js";
 
 const DIAS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
 const DIA_PT = { MONDAY: "seg", TUESDAY: "ter", WEDNESDAY: "qua", THURSDAY: "qui", FRIDAY: "sex", SATURDAY: "sáb", SUNDAY: "dom" };
 const MATCH = ["EXACT", "PHRASE", "BROAD"];
 const MATCH_PT = { EXACT: "exata", PHRASE: "frase", BROAD: "ampla" };
-const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha", "renda_familiar"];
+const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha", "renda_familiar",
+  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar"];
+const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar"];
 export const RENDA = {
   INCOME_RANGE_90_UP: "10% mais ricos", INCOME_RANGE_80_90: "11–20%", INCOME_RANGE_70_80: "21–30%", INCOME_RANGE_60_70: "31–40%",
   INCOME_RANGE_50_60: "41–50%", INCOME_RANGE_0_50: "50% de menor renda", INCOME_RANGE_UNDETERMINED: "Desconhecido"
@@ -51,7 +61,17 @@ async function estado(env, campanhaId) {
     const g = String(r.adGroup.id), c = r.adGroupCriterion;
     (renda[g] = renda[g] || {})[c.incomeRange.type] = { rn: c.resourceName, negativo: !!c.negative, ajuste: c.bidModifier ? Math.round((c.bidModifier - 1) * 100) : 0 };
   });
+  const extra = { locais: [], negativas: [], sufixo: "" };
+  try {
+    const [cs] = await gaql(env, `SELECT campaign.final_url_suffix FROM campaign WHERE campaign.id = ${campanhaId}`);
+    extra.sufixo = (cs && cs.campaign && cs.campaign.finalUrlSuffix) || "";
+    const locs = await gaql(env, `SELECT campaign_criterion.location.geo_target_constant FROM campaign_criterion WHERE campaign.id = ${campanhaId} AND campaign_criterion.type = 'LOCATION' AND campaign_criterion.negative = FALSE AND campaign_criterion.status != 'REMOVED'`);
+    extra.locais = locs.map((x) => String((x.campaignCriterion.location || {}).geoTargetConstant || "").replace(/\D/g, "")).filter(Boolean);
+    const negs = await gaql(env, `SELECT campaign_criterion.keyword.text, campaign_criterion.keyword.match_type FROM campaign_criterion WHERE campaign.id = ${campanhaId} AND campaign_criterion.type = 'KEYWORD' AND campaign_criterion.negative = TRUE AND campaign_criterion.status != 'REMOVED'`);
+    extra.negativas = negs.map((x) => `${String(x.campaignCriterion.keyword.text).toLowerCase()}|${x.campaignCriterion.keyword.matchType}`);
+  } catch (err) { console.error("estado extra", err.message); }
   return {
+    ...extra,
     nome: c.campaign.name,
     lance: c.campaign.biddingStrategyType,
     cpa: c.campaign.maximizeConversions && c.campaign.maximizeConversions.targetCpaMicros ? reais(c.campaign.maximizeConversions.targetCpaMicros)
@@ -78,6 +98,7 @@ function limparPalavras(lista, max = 50) {
 }
 function normalizarItem(it, est) {
   if (!it || !TIPOS.includes(it.tipo)) throw new Error("Tipo de mudança não permitido: " + (it && it.tipo));
+  if (TIPOS_EXTRA.includes(it.tipo)) return normalizarExtra(it, est);
   const x = { tipo: it.tipo };
   switch (it.tipo) {
     case "adicionar_palavras":
@@ -287,8 +308,11 @@ function operacoes(env, campanhaId, it, est) {
       return ["adGroupCriteria", it.palavras.map((p) => ({ create: { adGroup: `customers/${cid}/adGroups/${it.grupo_id}`, status: "ENABLED", keyword: { text: p.texto, matchType: p.correspondencia } } }))];
     case "pausar_palavra":
       return ["adGroupCriteria", [{ update: { resourceName: `customers/${cid}/adGroupCriteria/${it.grupo_id}~${it.criterio_id}`, status: "PAUSED" }, updateMask: "status" }]];
-    case "negativas_campanha":
-      return ["campaignCriteria", it.palavras.map((p) => ({ create: { campaign: camp, negative: true, keyword: { text: p.texto, matchType: p.correspondencia } } }))];
+    case "negativas_campanha": {
+      const ja = new Set(est.negativas || []);
+      return ["campaignCriteria", it.palavras.filter((p) => !ja.has(`${p.texto}|${p.correspondencia}`))
+        .map((p) => ({ create: { campaign: camp, negative: true, keyword: { text: p.texto, matchType: p.correspondencia } } }))];
+    }
     case "presenca":
       return ["campaigns", [{ update: { resourceName: camp, geoTargetTypeSetting: { positiveGeoTargetType: "PRESENCE" } }, updateMask: "geo_target_type_setting.positive_geo_target_type" }]];
     case "cpa_desejado":
@@ -300,6 +324,185 @@ function operacoes(env, campanhaId, it, est) {
     case "horario":
       return ["campaignCriteria", it.dias.map((d) => ({ create: { campaign: camp, adSchedule: {
         dayOfWeek: d, startHour: it.inicio, startMinute: "ZERO", endHour: it.fim, endMinute: "ZERO" } } }))];
+  }
+  throw new Error("Tipo desconhecido.");
+}
+
+
+/* ---------- Mudanças na campanha existente: grupos, anúncios, regiões, extensões, lance, publicar ---------- */
+function validarAnuncio(a, onde) {
+  a = a || {};
+  const titulos = (a.titulos || []).map((t) => curto(t, 40)).filter(Boolean);
+  const descricoes = (a.descricoes || []).map((t) => curto(t, 100)).filter(Boolean);
+  titulos.forEach((t) => { if (t.length > 30) throw new Error(`Título com mais de 30 letras (${onde}): ${t}`); });
+  descricoes.forEach((t) => { if (t.length > 90) throw new Error(`Descrição com mais de 90 letras (${onde}): ${t}`); });
+  if (titulos.length < 3 || titulos.length > 15) throw new Error(`O anúncio (${onde}) precisa de 3 a 15 títulos.`);
+  if (new Set(titulos.map((t) => t.toLowerCase())).size !== titulos.length) throw new Error(`Títulos repetidos no anúncio (${onde}).`);
+  if (descricoes.length < 2 || descricoes.length > 4) throw new Error(`O anúncio (${onde}) precisa de 2 a 4 descrições.`);
+  const url = curto(a.url_final, 400);
+  if (!/^https:\/\/[^\s]+$/.test(url)) throw new Error(`URL final inválida (${onde}).`);
+  return { titulos, descricoes, url_final: url, caminho1: curto(a.caminho1, 15), caminho2: curto(a.caminho2, 15) };
+}
+const txtAnuncio = (a) => `  Títulos: ${a.titulos.join(" | ")}\n  Descrições: ${a.descricoes.join(" | ")}\n  Página: ${a.url_final}${a.caminho1 ? ` (/${a.caminho1}${a.caminho2 ? "/" + a.caminho2 : ""})` : ""}`;
+const rsa = (a) => {
+  const x = { headlines: a.titulos.map((t) => ({ text: t })), descriptions: a.descricoes.map((t) => ({ text: t })) };
+  if (a.caminho1) x.path1 = a.caminho1;
+  if (a.caminho1 && a.caminho2) x.path2 = a.caminho2;
+  return x;
+};
+const LANCE_PT = { MAXIMIZE_CONVERSIONS: "Maximizar conversões", TARGET_CPA: "CPA desejado", MANUAL_CPC: "CPC manual", TARGET_SPEND: "Maximizar cliques", MAXIMIZE_CONVERSION_VALUE: "Maximizar valor da conversão", TARGET_ROAS: "ROAS desejado" };
+const semBarra = (u) => String(u || "").split("#")[0].split("?")[0].replace(/\/+$/, "").toLowerCase();
+const lista = (v, max) => (Array.isArray(v) ? v : []).map((x) => curto(x, 400)).filter(Boolean).slice(0, max);
+
+function normalizarExtra(it, est) {
+  const x = { tipo: it.tipo };
+  const nomesGrupos = Object.values((est && est.grupos) || {}).map((n) => String(n).toLowerCase());
+  switch (it.tipo) {
+    case "criar_grupo": {
+      x.nome = curto(it.nome, 80);
+      if (x.nome.length < 2) throw new Error("Informe o nome do grupo.");
+      if (est && est.grupos && nomesGrupos.includes(x.nome.toLowerCase())) throw new Error(`Já existe um grupo chamado “${x.nome}” nesta campanha.`);
+      x.cpc = it.cpc != null && it.cpc !== "" ? Number(String(it.cpc).replace(",", ".")) : null;
+      if (x.cpc != null && !(x.cpc >= 0.1 && x.cpc <= 100)) throw new Error(`CPC inválido no grupo “${x.nome}”.`);
+      x.palavras = limparPalavras(it.palavras);
+      x.negativas = Array.isArray(it.negativas) && it.negativas.length ? limparPalavras(it.negativas) : [];
+      x.anuncio = validarAnuncio(it.anuncio, `grupo “${x.nome}”`);
+      x.descricao = `Criar o grupo “${x.nome}” (PAUSADO): ${x.palavras.length} palavra(s)-chave e 1 anúncio` + (x.negativas.length ? `, ${x.negativas.length} bloqueio(s)` : "") + (x.cpc ? ` · CPC máx. ${brl(x.cpc)}` : "");
+      x.detalhes = `Palavras: ${x.palavras.map((p) => `${p.texto} (${MATCH_PT[p.correspondencia]})`).join(", ")}\n` + txtAnuncio(x.anuncio).replace(/^  /gm, "") +
+        (x.negativas.length ? `\nBloqueadas neste grupo: ${x.negativas.map((p) => p.texto).join(", ")}` : "");
+      break;
+    }
+    case "novo_anuncio":
+      x.anuncio = validarAnuncio(it.anuncio, "anúncio novo");
+      x.exceto = lista(it.exceto, 30);
+      x.descricao = `Criar 1 anúncio novo (PAUSADO) em cada grupo que já existe, levando para ${x.anuncio.url_final}`;
+      x.detalhes = txtAnuncio(x.anuncio).replace(/^  /gm, "") + (x.exceto.length ? `\nNão entra nos grupos: ${x.exceto.join(", ")}` : "");
+      break;
+    case "adicionar_locais":
+      x.locais = (Array.isArray(it.locais) ? it.locais : []).slice(0, 20).map((l) => (l && l.id ? { id: num(l.id), nome: curto(l.nome, 120) } : curto(l, 80))).filter(Boolean);
+      if (!x.locais.length) throw new Error("Informe as regiões.");
+      x.descricao = `Anunciar também em: ${x.locais.map((l) => (l.nome || l).split(",")[0]).join(", ")} (as regiões atuais continuam)`;
+      break;
+    case "extensoes": {
+      x.sitelinks = (Array.isArray(it.sitelinks) ? it.sitelinks : []).slice(0, 20).map((s) => {
+        const o = { texto: curto(s.texto, 30), d1: curto(s.d1, 40), d2: curto(s.d2, 40), url: curto(s.url, 400) };
+        if (!o.texto || o.texto.length > 25) throw new Error(`Sitelink com texto vazio ou acima de 25 letras: ${o.texto}`);
+        if (o.d1.length > 35 || o.d2.length > 35 || (!!o.d1 !== !!o.d2)) throw new Error(`Descrições do sitelink “${o.texto}” precisam ter até 35 letras (as duas ou nenhuma).`);
+        if (!/^https:\/\/[^\s]+$/.test(o.url)) throw new Error(`URL inválida no sitelink “${o.texto}”.`);
+        return o;
+      });
+      x.destaques = lista(it.destaques, 20);
+      x.destaques.forEach((t) => { if (t.length > 25) throw new Error(`Frase de destaque acima de 25 letras: ${t}`); });
+      if (it.snippet && Array.isArray(it.snippet.valores) && it.snippet.valores.length) {
+        x.snippet = { cabecalho: curto(it.snippet.cabecalho, 40), valores: lista(it.snippet.valores, 10) };
+        if (x.snippet.valores.length < 3) throw new Error("O snippet precisa de pelo menos 3 valores.");
+        x.snippet.valores.forEach((v) => { if (v.length > 25) throw new Error(`Valor do snippet acima de 25 letras: ${v}`); });
+      }
+      x.telefone = num(it.telefone).replace(/^55(?=\d{10,11}$)/, "");
+      if (x.telefone && !/^\d{10,11}$/.test(x.telefone)) throw new Error("Telefone inválido.");
+      const partes = [x.sitelinks.length && `${x.sitelinks.length} sitelink(s)`, x.destaques.length && `${x.destaques.length} frase(s) de destaque`, x.snippet && `snippet “${x.snippet.cabecalho}”`, x.telefone && "telefone"].filter(Boolean);
+      if (!partes.length) throw new Error("Informe ao menos uma extensão.");
+      x.descricao = `Criar extensões na campanha (PAUSADAS): ${partes.join(", ")}`;
+      x.detalhes = [x.sitelinks.map((s) => `Sitelink: ${s.texto}${s.d1 ? ` — ${s.d1} / ${s.d2}` : ""} → ${s.url}`).join("\n"),
+        x.destaques.length && `Destaques: ${x.destaques.join(" · ")}`, x.snippet && `Snippet ${x.snippet.cabecalho}: ${x.snippet.valores.join(", ")}`,
+        x.telefone && `Telefone: (${x.telefone.slice(0, 2)}) ${x.telefone.slice(2)}`].filter(Boolean).join("\n");
+      break;
+    }
+    case "sufixo_url":
+      x.sufixo = curto(it.sufixo, 250).replace(/^\?/, "");
+      if (!x.sufixo || /\s/.test(x.sufixo)) throw new Error("Sufixo de URL inválido.");
+      x.descricao = `Sufixo do URL final da campanha: ${est && est.nome ? `“${est.sufixo || "nenhum"}” → ` : ""}“${x.sufixo}”`;
+      break;
+    case "lance_cliques":
+      x.cpc_max = Number(String(it.cpc_max).replace(",", "."));
+      if (!(x.cpc_max >= 0.1 && x.cpc_max <= 100)) throw new Error("CPC máximo inválido.");
+      x.descricao = `Estratégia de lance: ${est && est.lance ? (LANCE_PT[est.lance] || est.lance) + " → " : ""}Maximizar cliques com CPC máximo de ${brl(x.cpc_max)}`;
+      break;
+    case "publicar":
+      x.grupos = lista(it.grupos, 30);
+      x.anuncios_url = lista(it.anuncios_url, 10);
+      x.pausar_url = lista(it.pausar_url, 10);
+      x.extensoes = !!it.extensoes;
+      if (!x.grupos.length && !x.anuncios_url.length && !x.pausar_url.length && !x.extensoes) throw new Error("Nada para publicar.");
+      x.descricao = "Publicar: " + [x.grupos.length && `ativar os grupos ${x.grupos.map((g) => `“${g}”`).join(", ")}`,
+        x.anuncios_url.length && `ativar os anúncios pausados que levam para ${x.anuncios_url.join(", ")}`,
+        x.pausar_url.length && `pausar os anúncios que levam para ${x.pausar_url.join(", ")}`,
+        x.extensoes && "ativar as extensões pausadas"].filter(Boolean).join("; ");
+      break;
+  }
+  return x;
+}
+
+async function operacoesExtra(env, campanhaId, it, est) {
+  const cid = customerId(env);
+  const camp = `customers/${cid}/campaigns/${campanhaId}`;
+  const ops = [];
+  switch (it.tipo) {
+    case "criar_grupo": {
+      const ag = `customers/${cid}/adGroups/-1`;
+      const g = { resourceName: ag, campaign: camp, name: it.nome, status: "PAUSED", type: "SEARCH_STANDARD" };
+      if (it.cpc) g.cpcBidMicros = micros(it.cpc);
+      ops.push({ adGroupOperation: { create: g } });
+      it.palavras.forEach((p) => ops.push({ adGroupCriterionOperation: { create: { adGroup: ag, status: "ENABLED", keyword: { text: p.texto, matchType: p.correspondencia } } } }));
+      it.negativas.forEach((p) => ops.push({ adGroupCriterionOperation: { create: { adGroup: ag, negative: true, keyword: { text: p.texto, matchType: p.correspondencia } } } }));
+      ops.push({ adGroupAdOperation: { create: { adGroup: ag, status: "ENABLED", ad: { finalUrls: [it.anuncio.url_final], responsiveSearchAd: rsa(it.anuncio) } } } });
+      return ops;
+    }
+    case "novo_anuncio": {
+      const fora = new Set(it.exceto.map((n) => n.toLowerCase()));
+      for (const [gid, nome] of Object.entries(est.grupos)) {
+        if (fora.has(String(nome).toLowerCase())) continue;
+        ops.push({ adGroupAdOperation: { create: { adGroup: `customers/${cid}/adGroups/${gid}`, status: "PAUSED", ad: { finalUrls: [it.anuncio.url_final], responsiveSearchAd: rsa(it.anuncio) } } } });
+      }
+      return ops;
+    }
+    case "adicionar_locais": {
+      const locais = it.locais.every((l) => l && l.id) ? it.locais : await resolverLocais(env, it.locais.map((l) => (l && l.id ? l.id : l)));
+      const ja = new Set(est.locais || []);
+      locais.filter((l) => !ja.has(String(l.id))).forEach((l) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, location: { geoTargetConstant: `geoTargetConstants/${l.id}` } } } }));
+      return ops;
+    }
+    case "extensoes": {
+      let n = 0;
+      const liga = (asset, fieldType) => {
+        const rn = `customers/${cid}/assets/-${++n}`;
+        ops.push({ assetOperation: { create: { resourceName: rn, ...asset } } });
+        ops.push({ campaignAssetOperation: { create: { campaign: camp, asset: rn, fieldType, status: "PAUSED" } } });
+      };
+      it.sitelinks.forEach((s) => liga({ finalUrls: [s.url], sitelinkAsset: Object.assign({ linkText: s.texto }, s.d1 ? { description1: s.d1, description2: s.d2 } : {}) }, "SITELINK"));
+      it.destaques.forEach((t) => liga({ calloutAsset: { calloutText: t } }, "CALLOUT"));
+      if (it.snippet) liga({ structuredSnippetAsset: { header: it.snippet.cabecalho, values: it.snippet.valores } }, "STRUCTURED_SNIPPET");
+      if (it.telefone) liga({ callAsset: { countryCode: "BR", phoneNumber: it.telefone } }, "CALL");
+      return ops;
+    }
+    case "sufixo_url":
+      if ((est.sufixo || "") === it.sufixo) return [];
+      return [{ campaignOperation: { update: { resourceName: camp, finalUrlSuffix: it.sufixo }, updateMask: "final_url_suffix" } }];
+    case "lance_cliques":
+      return [{ campaignOperation: { update: { resourceName: camp, targetSpend: { cpcBidCeilingMicros: micros(it.cpc_max) } }, updateMask: "target_spend.cpc_bid_ceiling_micros" } }];
+    case "publicar": {
+      if (it.grupos.length) {
+        const quer = new Set(it.grupos.map((g) => g.toLowerCase()));
+        const gs = await gaql(env, `SELECT ad_group.resource_name, ad_group.name, ad_group.status FROM ad_group WHERE campaign.id = ${campanhaId} AND ad_group.status = 'PAUSED'`);
+        gs.filter((g) => quer.has(String(g.adGroup.name).toLowerCase()))
+          .forEach((g) => ops.push({ adGroupOperation: { update: { resourceName: g.adGroup.resourceName, status: "ENABLED" }, updateMask: "status" } }));
+      }
+      if (it.anuncios_url.length || it.pausar_url.length) {
+        const ativar = new Set(it.anuncios_url.map(semBarra)), pausar = new Set(it.pausar_url.map(semBarra));
+        const ads = await gaql(env, `SELECT ad_group_ad.resource_name, ad_group_ad.status, ad_group_ad.ad.final_urls FROM ad_group_ad WHERE campaign.id = ${campanhaId} AND ad_group_ad.status != 'REMOVED' AND ad_group.status != 'REMOVED'`);
+        ads.forEach((a) => {
+          const urls = ((a.adGroupAd.ad || {}).finalUrls || []).map(semBarra);
+          const st = a.adGroupAd.status;
+          if (st === "PAUSED" && urls.some((u) => ativar.has(u))) ops.push({ adGroupAdOperation: { update: { resourceName: a.adGroupAd.resourceName, status: "ENABLED" }, updateMask: "status" } });
+          else if (st === "ENABLED" && urls.some((u) => pausar.has(u))) ops.push({ adGroupAdOperation: { update: { resourceName: a.adGroupAd.resourceName, status: "PAUSED" }, updateMask: "status" } });
+        });
+      }
+      if (it.extensoes) {
+        const cas = await gaql(env, `SELECT campaign_asset.resource_name FROM campaign_asset WHERE campaign.id = ${campanhaId} AND campaign_asset.status = 'PAUSED'`);
+        cas.forEach((c) => ops.push({ campaignAssetOperation: { update: { resourceName: c.campaignAsset.resourceName, status: "ENABLED" }, updateMask: "status" } }));
+      }
+      return ops;
+    }
   }
   throw new Error("Tipo desconhecido.");
 }
@@ -359,13 +562,21 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
     // revalida com o estado de agora (a campanha pode ter mudado desde a sugestão)
     ops = idx.map((i) => {
       const it = normalizarItem(todos[i], est);
+      if (TIPOS_EXTRA.includes(it.tipo)) return { i, it, extra: true };
       if (it.tipo === "renda_familiar") {
         const geral = operacoesRenda(env, it, est);
         if (!geral.length) throw new Error(`"${it.descricao}": nada a mudar, a campanha já está assim.`);
         return { i, it, geral };
       }
-      return { i, it, op: operacoes(env, row.campanha_id, it, est) };
+      const op = operacoes(env, row.campanha_id, it, est);
+      if (!op[1].length) throw new Error(`"${it.descricao}": nada a mudar, a campanha já está assim.`);
+      return { i, it, op };
     });
+    for (const o of ops) {
+      if (!o.extra) continue;
+      o.geral = await operacoesExtra(env, row.campanha_id, o.it, est);
+      if (!o.geral.length) throw new Error(`"${o.it.descricao}": nada a mudar, a campanha já está assim.`);
+    }
   }
   const executar = (o, validar) => (o.geral ? mutateGeral(env, o.geral, validar) : mutate(env, o.op[0], o.op[1], validar));
   for (const o of ops) {

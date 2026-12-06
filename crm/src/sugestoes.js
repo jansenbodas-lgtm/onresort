@@ -189,7 +189,12 @@ async function resolverLocais(env, locais) {
     const q = id && String(l).trim() === id
       ? `SELECT geo_target_constant.id, geo_target_constant.canonical_name, geo_target_constant.target_type FROM geo_target_constant WHERE geo_target_constant.id = ${id}`
       : `SELECT geo_target_constant.id, geo_target_constant.canonical_name, geo_target_constant.target_type FROM geo_target_constant WHERE geo_target_constant.name = '${aspas(curto(l, 80))}' AND geo_target_constant.country_code = 'BR' AND geo_target_constant.status = 'ENABLED'`;
-    const rs = await gaql(env, q);
+    let rs = await gaql(env, q);
+    if (!rs.length && !(id && String(l).trim() === id)) {
+      // o Google cadastra muitos nomes sem acento ("Sao Paulo", "Brasilia")
+      const semAcento = curto(l, 80).normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      if (semAcento !== curto(l, 80)) rs = await gaql(env, q.replace(`'${aspas(curto(l, 80))}'`, `'${aspas(semAcento)}'`));
+    }
     const ordem = ["City", "Neighborhood", "State", "Municipality", "Region", "Country"];
     rs.sort((a, b) => (ordem.indexOf(a.geoTargetConstant.targetType) + 99) % 99 - (ordem.indexOf(b.geoTargetConstant.targetType) + 99) % 99);
     if (!rs.length) throw new Error(`Região não encontrada no Google: "${l}".`);
@@ -587,11 +592,21 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
     }
   }
   const executar = (o, validar) => (o.geral ? mutateGeral(env, o.geral, validar) : mutate(env, o.op[0], o.op[1], validar));
+  const falhas = [];
   for (const o of ops) {
     try { await executar(o, true); }
-    catch (err) { throw new Error(`Teste no Google recusou "${o.it.descricao}": ${err.message}. Nada foi alterado.`); }
+    catch (err) { falhas.push({ item: o.i, descricao: o.it.descricao, erro: err.message }); }
   }
-  if (soTeste) return { ok: true, teste: true, itens: ops.map((o) => o.it.descricao) };
+  if (falhas.length) {
+    // guarda o motivo (a sugestão continua pendente) para mostrar na tela e para análise depois
+    await env.DB.prepare("UPDATE google_sugestoes SET resultado = ? WHERE id = ? AND status = 'pendente'")
+      .bind(JSON.stringify({ teste_falhou: falhas, em: new Date().toISOString() }), id).run();
+    throw new Error(falhas.map((f) => `Teste no Google recusou "${f.descricao}": ${f.erro}`).join(" · ") + ". Nada foi alterado. Desmarque o item recusado e aplique o resto.");
+  }
+  if (soTeste) {
+    await env.DB.prepare("UPDATE google_sugestoes SET resultado = NULL WHERE id = ? AND status = 'pendente'").bind(id).run();
+    return { ok: true, teste: true, itens: ops.map((o) => o.it.descricao) };
+  }
   const resultado = [];
   for (const o of ops) {
     const { i, it } = o;

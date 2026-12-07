@@ -555,9 +555,19 @@ async function operacoesExtra(env, campanhaId, it, est) {
         ops.push({ campaignCriterionOperation: { create: { campaign: camp, customAudience: { customAudience: `customers/${cid}/customAudiences/${u.id}` } } } });
       }
       if (!ops.length && faltando.length) throw new Error(`Nenhum público encontrado no Google: ${faltando.join(", ")}`);
-      if (ops.length) ops.unshift({ campaignOperation: { update: { resourceName: camp, targetingSetting: { targetRestrictions: [{ targetingDimension: "AUDIENCE", bidOnly: true }] } }, updateMask: "targeting_setting.target_restrictions" } });
-      it.encontrados = achados; it.nao_encontrados = faltando;
-      return ops;
+      // o Google recusa o pacote inteiro se um único público não puder entrar nesta campanha
+      // (ex.: lista sem permissão para a Rede de Pesquisa); testa um por um e pula só o recusado
+      const aceitos = [], adicionados = [], recusados = [];
+      for (let i = 0; i < ops.length; i++) {
+        try { await mutateGeral(env, [ops[i]], true); aceitos.push(ops[i]); adicionados.push(achados[i]); }
+        catch (err) { recusados.push(`${achados[i]} (${String(err.message).replace(/^Request contains an invalid argument\.\s*·?\s*/, "").slice(0, 120)})`); }
+      }
+      if (!aceitos.length) throw new Error(`O Google recusou todos os públicos nesta campanha: ${recusados.join("; ")}`);
+      // modo observação (só ajusta lance, não restringe); em Pesquisa já é o padrão, então se o Google recusar a troca segue sem ela
+      const obs = { campaignOperation: { update: { resourceName: camp, targetingSetting: { targetRestrictions: [{ targetingDimension: "AUDIENCE", bidOnly: true }] } }, updateMask: "targeting_setting.target_restrictions" } };
+      try { await mutateGeral(env, [obs], true); aceitos.unshift(obs); } catch (err) { console.error("publicos observacao setting", err.message); }
+      it.encontrados = adicionados; it.nao_encontrados = faltando; it.recusados = recusados;
+      return aceitos;
     }
     case "idiomas": {
       const atuais = await gaql(env, `SELECT campaign_criterion.language.language_constant FROM campaign_criterion WHERE campaign.id = ${campanhaId} AND campaign_criterion.type = 'LANGUAGE' AND campaign_criterion.status != 'REMOVED'`);
@@ -687,7 +697,7 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
   }
   if (soTeste) {
     await env.DB.prepare("UPDATE google_sugestoes SET resultado = NULL WHERE id = ? AND status = 'pendente'").bind(id).run();
-    return { ok: true, teste: true, itens: ops.map((o) => o.it.descricao) };
+    return { ok: true, teste: true, itens: ops.map((o) => o.it.descricao + ((o.it.recusados || []).length ? ` (o Google não aceita nesta campanha e serão pulados: ${o.it.recusados.join("; ")})` : "")) };
   }
   const resultado = [];
   for (const o of ops) {
@@ -696,7 +706,7 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
       const d = await executar(o, false);
       const recursos = (d.results || []).map((x) => x.resourceName)
         .concat((d.mutateOperationResponses || []).map((x) => Object.values(x)[0] && Object.values(x)[0].resourceName).filter(Boolean));
-      const extraTxt = it.tipo === "publicos_observacao" ? ` → adicionados: ${(it.encontrados || []).join(", ") || "nenhum novo"}${(it.nao_encontrados || []).length ? ` · não encontrados no Google: ${it.nao_encontrados.join(", ")}` : ""}` : "";
+      const extraTxt = it.tipo === "publicos_observacao" ? ` → adicionados: ${(it.encontrados || []).join(", ") || "nenhum novo"}${(it.nao_encontrados || []).length ? ` · não encontrados no Google: ${it.nao_encontrados.join(", ")}` : ""}${(it.recusados || []).length ? ` · recusados pelo Google nesta campanha: ${it.recusados.join("; ")}` : ""}` : "";
       resultado.push({ item: i, ok: true, descricao: it.descricao + extraTxt, recursos });
     } catch (err) {
       resultado.push({ item: i, ok: false, descricao: it.descricao, erro: err.message });

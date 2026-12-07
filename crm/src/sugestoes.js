@@ -25,6 +25,8 @@
 //   lance_cliques       { cpc_max }                               Maximizar cliques com CPC máximo
 //   publicar            { grupos: [nomes], anuncios_url: [urls], pausar_url: [urls], extensoes: true }
 //   presenca_interesse  {}                                        região: "Presença ou interesse"
+//   publicos_observacao { segmentos: [{ nome, busca, tipo: IN_MARKET|AFFINITY }], listas?: [{ nome, busca }], personalizados?: [{ nome, busca }] }
+//                       públicos em OBSERVAÇÃO (não restringem o alcance), procurados pelo nome na conta/Google
 import { gaql, mutate, mutateGeral, customerId } from "./google.js";
 
 const DIAS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
@@ -32,8 +34,9 @@ const DIA_PT = { MONDAY: "seg", TUESDAY: "ter", WEDNESDAY: "qua", THURSDAY: "qui
 const MATCH = ["EXACT", "PHRASE", "BROAD"];
 const MATCH_PT = { EXACT: "exata", PHRASE: "frase", BROAD: "ampla" };
 const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha", "renda_familiar",
-  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse"];
-const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse"];
+  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h"];
+const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h"];
+const IDIOMAS = { pt: ["1014", "Português"], en: ["1000", "Inglês"], es: ["1003", "Espanhol"], zh_CN: ["1017", "Chinês (simplificado)"], zh_TW: ["1018", "Chinês (tradicional)"], fr: ["1002", "Francês"], it: ["1004", "Italiano"], de: ["1001", "Alemão"] };
 export const RENDA = {
   INCOME_RANGE_90_UP: "10% mais ricos", INCOME_RANGE_80_90: "11–20%", INCOME_RANGE_70_80: "21–30%", INCOME_RANGE_60_70: "31–40%",
   INCOME_RANGE_50_60: "41–50%", INCOME_RANGE_0_50: "50% de menor renda", INCOME_RANGE_UNDETERMINED: "Desconhecido"
@@ -428,6 +431,33 @@ function normalizarExtra(it, est) {
       x.antes = est && est.geo;
       x.descricao = `Região: ${est && est.geo ? (est.geo === "PRESENCE" ? "“Presença” → " : est.geo === "PRESENCE_OR_INTEREST" ? "já está em " : "") : ""}“Presença ou interesse” (inclui quem está em outros lugares e pesquisa ou demonstra interesse pelas regiões da campanha)`;
       break;
+    case "publicos_observacao": {
+      const lim = (arr, comTipo) => (Array.isArray(arr) ? arr : []).slice(0, 20).map((g) => {
+        const o = { nome: curto(g.nome || g.busca, 80), busca: curto(g.busca || g.nome, 60).replace(/[%'\\]/g, "") };
+        if (comTipo) o.tipo = ["IN_MARKET", "AFFINITY"].includes(g.tipo) ? g.tipo : "AFFINITY";
+        if (!o.busca) throw new Error("Segmento sem nome.");
+        return o;
+      });
+      x.segmentos = lim(it.segmentos, true);
+      x.listas = lim(it.listas, false);
+      x.personalizados = lim(it.personalizados, false);
+      if (!x.segmentos.length && !x.listas.length && !x.personalizados.length) throw new Error("Informe ao menos um público.");
+      const TIPO_PT = { IN_MARKET: "no mercado", AFFINITY: "afinidade" };
+      x.descricao = `Públicos em OBSERVAÇÃO (não restringem quem vê o anúncio): ` + [
+        x.segmentos.map((g) => `${g.nome} (${TIPO_PT[g.tipo]})`).join(", "),
+        x.listas.length && x.listas.map((g) => `${g.nome} (seus dados)`).join(", "),
+        x.personalizados.length && x.personalizados.map((g) => `${g.nome} (personalizado)`).join(", ")].filter(Boolean).join(", ");
+      x.detalhes = "Procurados pelo nome na hora de aplicar. O que não existir na conta ou no Google é pulado (veja o resultado). A campanha passa a usar públicos em modo observação.";
+      break;
+    }
+    case "idiomas":
+      x.codigos = (Array.isArray(it.codigos) ? it.codigos : []).filter((c) => IDIOMAS[c]);
+      if (!x.codigos.length) throw new Error("Informe os idiomas (pt, en, es, zh_CN…).");
+      x.descricao = `Idiomas: somar ${x.codigos.map((c) => IDIOMAS[c][1]).join(", ")} aos idiomas atuais da campanha`;
+      break;
+    case "horario_24h":
+      x.descricao = `Horário dos anúncios: ${est && est.nome ? (est.tem_horario ? "programação atual → " : "já está em ") : ""}24 h, todos os dias (remove a programação de horário)`;
+      break;
     case "publicar":
       x.grupos = lista(it.grupos, 30);
       x.anuncios_url = lista(it.anuncios_url, 10);
@@ -491,6 +521,58 @@ async function operacoesExtra(env, campanhaId, it, est) {
     case "presenca_interesse":
       if (est.geo === "PRESENCE_OR_INTEREST") return [];
       return [{ campaignOperation: { update: { resourceName: camp, geoTargetTypeSetting: { positiveGeoTargetType: "PRESENCE_OR_INTEREST" } }, updateMask: "geo_target_type_setting.positive_geo_target_type" } }];
+    case "publicos_observacao": {
+      const ja = new Set();
+      try {
+        const cc = await gaql(env, `SELECT campaign_criterion.user_interest.user_interest_category, campaign_criterion.user_list.user_list, campaign_criterion.custom_audience.custom_audience FROM campaign_criterion WHERE campaign.id = ${campanhaId} AND campaign_criterion.type IN ('USER_INTEREST', 'USER_LIST', 'CUSTOM_AUDIENCE') AND campaign_criterion.status != 'REMOVED'`);
+        cc.forEach((c) => { const x = c.campaignCriterion || {}; [x.userInterest && x.userInterest.userInterestCategory, x.userList && x.userList.userList, x.customAudience && x.customAudience.customAudience].filter(Boolean).forEach((rn) => ja.add(String(rn).split("/").pop())); });
+      } catch (err) { console.error("publicos existentes", err.message); }
+      const melhor = (rows, campo) => rows.map((x) => x[campo]).filter(Boolean).sort((a, b) => String(a.name).length - String(b.name).length)[0];
+      const achados = [], faltando = [];
+      for (const g of it.segmentos) {
+        const rows = await gaql(env, `SELECT user_interest.user_interest_id, user_interest.name, user_interest.taxonomy_type FROM user_interest WHERE user_interest.name LIKE '%${g.busca}%' AND user_interest.taxonomy_type = '${g.tipo}' AND user_interest.launched_to_all = TRUE`);
+        const u = melhor(rows, "userInterest");
+        if (!u) { faltando.push(g.nome); continue; }
+        const idU = String(u.userInterestId || String(u.resourceName || "").split("/").pop());
+        if (ja.has(idU)) continue;
+        ja.add(idU); achados.push(u.name);
+        ops.push({ campaignCriterionOperation: { create: { campaign: camp, userInterest: { userInterestCategory: `customers/${cid}/userInterests/${idU}` } } } });
+      }
+      for (const g of it.listas) {
+        const rows = await gaql(env, `SELECT user_list.id, user_list.name FROM user_list WHERE user_list.name LIKE '%${g.busca}%' AND user_list.membership_status = 'OPEN'`);
+        const u = melhor(rows, "userList");
+        if (!u) { faltando.push(g.nome); continue; }
+        if (ja.has(String(u.id))) continue;
+        ja.add(String(u.id)); achados.push(u.name);
+        ops.push({ campaignCriterionOperation: { create: { campaign: camp, userList: { userList: `customers/${cid}/userLists/${u.id}` } } } });
+      }
+      for (const g of it.personalizados) {
+        const rows = await gaql(env, `SELECT custom_audience.id, custom_audience.name FROM custom_audience WHERE custom_audience.name LIKE '%${g.busca}%' AND custom_audience.status = 'ENABLED'`);
+        const u = melhor(rows, "customAudience");
+        if (!u) { faltando.push(g.nome); continue; }
+        if (ja.has(String(u.id))) continue;
+        ja.add(String(u.id)); achados.push(u.name);
+        ops.push({ campaignCriterionOperation: { create: { campaign: camp, customAudience: { customAudience: `customers/${cid}/customAudiences/${u.id}` } } } });
+      }
+      if (!ops.length && faltando.length) throw new Error(`Nenhum público encontrado no Google: ${faltando.join(", ")}`);
+      if (ops.length) ops.unshift({ campaignOperation: { update: { resourceName: camp, targetingSetting: { targetRestrictions: [{ targetingDimension: "AUDIENCE", bidOnly: true }] } }, updateMask: "targeting_setting.target_restrictions" } });
+      it.encontrados = achados; it.nao_encontrados = faltando;
+      return ops;
+    }
+    case "idiomas": {
+      const atuais = await gaql(env, `SELECT campaign_criterion.language.language_constant FROM campaign_criterion WHERE campaign.id = ${campanhaId} AND campaign_criterion.type = 'LANGUAGE' AND campaign_criterion.status != 'REMOVED'`);
+      const ja = new Set(atuais.map((c) => String(((c.campaignCriterion || {}).language || {}).languageConstant || "").split("/").pop()));
+      // sem nenhum idioma cadastrado a campanha já vale para todos; nesse caso inclui o português para não restringir sem querer
+      const codigos = ja.size ? it.codigos : ["pt", ...it.codigos.filter((c) => c !== "pt")];
+      codigos.map((c) => IDIOMAS[c][0]).filter((idL) => !ja.has(idL))
+        .forEach((idL) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, language: { languageConstant: `languageConstants/${idL}` } } } }));
+      return ops;
+    }
+    case "horario_24h": {
+      const sch = await gaql(env, `SELECT campaign_criterion.resource_name FROM campaign_criterion WHERE campaign.id = ${campanhaId} AND campaign_criterion.type = 'AD_SCHEDULE' AND campaign_criterion.status != 'REMOVED'`);
+      sch.forEach((c) => ops.push({ campaignCriterionOperation: { remove: c.campaignCriterion.resourceName } }));
+      return ops;
+    }
     case "lance_cliques":
       return [{ campaignOperation: { update: { resourceName: camp, targetSpend: { cpcBidCeilingMicros: micros(it.cpc_max) } }, updateMask: "target_spend.cpc_bid_ceiling_micros" } }];
     case "publicar": {
@@ -614,7 +696,8 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
       const d = await executar(o, false);
       const recursos = (d.results || []).map((x) => x.resourceName)
         .concat((d.mutateOperationResponses || []).map((x) => Object.values(x)[0] && Object.values(x)[0].resourceName).filter(Boolean));
-      resultado.push({ item: i, ok: true, descricao: it.descricao, recursos });
+      const extraTxt = it.tipo === "publicos_observacao" ? ` → adicionados: ${(it.encontrados || []).join(", ") || "nenhum novo"}${(it.nao_encontrados || []).length ? ` · não encontrados no Google: ${it.nao_encontrados.join(", ")}` : ""}` : "";
+      resultado.push({ item: i, ok: true, descricao: it.descricao + extraTxt, recursos });
     } catch (err) {
       resultado.push({ item: i, ok: false, descricao: it.descricao, erro: err.message });
     }

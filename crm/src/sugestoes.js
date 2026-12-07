@@ -177,7 +177,9 @@ function normalizarItem(it, est) {
 }
 
 /* ---------- Criar campanha de pesquisa (nasce PAUSADA) ----------
- * { tipo: "criar_campanha", nome, orcamento, lance: "MAXIMIZE_CONVERSIONS"|"MANUAL_CPC", cpa_desejado?,
+ * { tipo: "criar_campanha", nome, orcamento, lance: "MAXIMIZE_CONVERSIONS"|"MANUAL_CPC"|"TARGET_IMPRESSION_SHARE", cpa_desejado?,
+ *   topo_pct? (TARGET_IMPRESSION_SHARE: % das buscas em 1º lugar, padrão 80), cpc_teto? (TARGET_IMPRESSION_SHARE: CPC máximo),
+ *   idiomas?: ["pt", "en", ...] (padrão só português),
  *   locais: ["Rio de Janeiro", "1001773", ...], presenca: true, horario?: { inicio, fim, dias? },
  *   negativas?: [{ texto, correspondencia }], url_sufixo?,
  *   grupos: [{ nome, cpc?, palavras: [{ texto, correspondencia }],
@@ -211,7 +213,15 @@ async function normalizarCriacao(env, it) {
   if (x.nome.length < 3) throw new Error("Informe o nome da campanha.");
   x.orcamento = Number(String(it.orcamento).replace(",", "."));
   if (!(x.orcamento >= 1 && x.orcamento <= 2000)) throw new Error("Orçamento inválido.");
-  x.lance = it.lance === "MANUAL_CPC" ? "MANUAL_CPC" : "MAXIMIZE_CONVERSIONS";
+  x.lance = ["MANUAL_CPC", "TARGET_IMPRESSION_SHARE"].includes(it.lance) ? it.lance : "MAXIMIZE_CONVERSIONS";
+  if (x.lance === "TARGET_IMPRESSION_SHARE") {
+    x.topo_pct = it.topo_pct == null || it.topo_pct === "" ? 80 : Number(String(it.topo_pct).replace(",", "."));
+    if (!(x.topo_pct >= 10 && x.topo_pct <= 100)) throw new Error("Parcela de impressões desejada inválida (10 a 100%).");
+    x.cpc_teto = Number(String(it.cpc_teto).replace(",", "."));
+    if (!(x.cpc_teto >= 0.1 && x.cpc_teto <= 100)) throw new Error("Informe o CPC máximo (teto) da parcela de impressões.");
+  }
+  x.idiomas = (Array.isArray(it.idiomas) && it.idiomas.length ? it.idiomas : ["pt"]).filter((c) => IDIOMAS[c]);
+  if (!x.idiomas.length) x.idiomas = ["pt"];
   if (x.lance === "MAXIMIZE_CONVERSIONS" && it.cpa_desejado != null && it.cpa_desejado !== "") {
     x.cpa_desejado = Number(String(it.cpa_desejado).replace(",", "."));
     if (!(x.cpa_desejado >= 1 && x.cpa_desejado <= 5000)) throw new Error("CPA desejado inválido.");
@@ -244,7 +254,8 @@ async function normalizarCriacao(env, it) {
   });
   const nPal = x.grupos.reduce((t, g) => t + g.palavras.length, 0);
   x.descricao = `Criar a campanha de pesquisa “${x.nome}” (nasce PAUSADA): orçamento ${brl(x.orcamento)}/dia · ` +
-    (x.lance === "MANUAL_CPC" ? "CPC manual" : "Maximizar conversões" + (x.cpa_desejado ? ` com CPA desejado de ${brl(x.cpa_desejado)}` : "")) +
+    (x.lance === "MANUAL_CPC" ? "CPC manual" : x.lance === "TARGET_IMPRESSION_SHARE" ? `Parcela de impressões desejada: ${x.topo_pct}% no topo absoluto (1º lugar), CPC máx. ${brl(x.cpc_teto)}` : "Maximizar conversões" + (x.cpa_desejado ? ` com CPA desejado de ${brl(x.cpa_desejado)}` : "")) +
+    ` · idiomas: ${x.idiomas.map((c) => IDIOMAS[c][1]).join(", ")}` +
     ` · região: ${x.locais.map((l) => l.nome.split(",")[0]).join(", ")} (${x.presenca ? "presença" : "presença ou interesse"})` +
     ` · ${x.grupos.length} grupo(s), ${nPal} palavra(s), ${x.grupos.length} anúncio(s)` +
     (x.negativas.length ? ` · ${x.negativas.length} pesquisa(s) bloqueada(s)` : "") +
@@ -266,10 +277,11 @@ function operacoesCriacao(env, x) {
     finalUrlSuffix: x.url_sufixo
   };
   if (x.lance === "MANUAL_CPC") c.manualCpc = {};
+  else if (x.lance === "TARGET_IMPRESSION_SHARE") c.targetImpressionShare = { location: "ABSOLUTE_TOP_OF_PAGE", locationFractionMicros: String(Math.round(x.topo_pct * 10000)), cpcBidCeilingMicros: micros(x.cpc_teto) };
   else c.maximizeConversions = x.cpa_desejado ? { targetCpaMicros: micros(x.cpa_desejado) } : {};
   ops.push({ campaignOperation: { create: c } });
   x.locais.forEach((l) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, location: { geoTargetConstant: `geoTargetConstants/${l.id}` } } } }));
-  ops.push({ campaignCriterionOperation: { create: { campaign: camp, language: { languageConstant: "languageConstants/1014" } } } }); // português
+  (x.idiomas || ["pt"]).forEach((c) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, language: { languageConstant: `languageConstants/${IDIOMAS[c][0]}` } } } }));
   if (x.horario) x.horario.dias.forEach((d) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, adSchedule: { dayOfWeek: d, startHour: x.horario.inicio, startMinute: "ZERO", endHour: x.horario.fim, endMinute: "ZERO" } } } }));
   x.negativas.forEach((p) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, negative: true, keyword: { text: p.texto, matchType: p.correspondencia } } } }));
   x.grupos.forEach((g, gi) => {
@@ -463,8 +475,9 @@ function normalizarExtra(it, est) {
       x.anuncios_url = lista(it.anuncios_url, 10);
       x.pausar_url = lista(it.pausar_url, 10);
       x.extensoes = !!it.extensoes;
-      if (!x.grupos.length && !x.anuncios_url.length && !x.pausar_url.length && !x.extensoes) throw new Error("Nada para publicar.");
-      x.descricao = "Publicar: " + [x.grupos.length && `ativar os grupos ${x.grupos.map((g) => `“${g}”`).join(", ")}`,
+      x.ativar_campanha = !!it.ativar_campanha;
+      if (!x.grupos.length && !x.anuncios_url.length && !x.pausar_url.length && !x.extensoes && !x.ativar_campanha) throw new Error("Nada para publicar.");
+      x.descricao = "Publicar: " + [x.ativar_campanha && "ativar a campanha", x.grupos.length && `ativar os grupos ${x.grupos.map((g) => `“${g}”`).join(", ")}`,
         x.anuncios_url.length && `ativar os anúncios pausados que levam para ${x.anuncios_url.join(", ")}`,
         x.pausar_url.length && `pausar os anúncios que levam para ${x.pausar_url.join(", ")}`,
         x.extensoes && "ativar as extensões pausadas"].filter(Boolean).join("; ");
@@ -595,6 +608,7 @@ async function operacoesExtra(env, campanhaId, it, est) {
     case "lance_cliques":
       return [{ campaignOperation: { update: { resourceName: camp, targetSpend: { cpcBidCeilingMicros: micros(it.cpc_max) } }, updateMask: "target_spend.cpc_bid_ceiling_micros" } }];
     case "publicar": {
+      if (it.ativar_campanha) ops.push({ campaignOperation: { update: { resourceName: camp, status: "ENABLED" }, updateMask: "status" } });
       if (it.grupos.length) {
         const quer = new Set(it.grupos.map((g) => g.toLowerCase()));
         const gs = await gaql(env, `SELECT ad_group.resource_name, ad_group.name, ad_group.status FROM ad_group WHERE campaign.id = ${campanhaId} AND ad_group.status = 'PAUSED'`);

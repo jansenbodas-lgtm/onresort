@@ -529,9 +529,18 @@ async function operacoesExtra(env, campanhaId, it, est) {
       } catch (err) { console.error("publicos existentes", err.message); }
       const melhor = (rows, campo) => rows.map((x) => x[campo]).filter(Boolean).sort((a, b) => String(a.name).length - String(b.name).length)[0];
       const achados = [], faltando = [];
+      // catálogo de segmentos do Google (afinidade e no mercado), comparado sem diferenciar maiúsculas:
+      // nome exato primeiro, depois os liberados para todos os países, depois o nome mais curto
+      let catalogo = [];
+      if (it.segmentos.length) {
+        catalogo = (await gaql(env, `SELECT user_interest.user_interest_id, user_interest.name, user_interest.taxonomy_type, user_interest.launched_to_all FROM user_interest WHERE user_interest.taxonomy_type IN ('AFFINITY', 'IN_MARKET')`))
+          .map((x) => x.userInterest).filter((x) => x && x.name);
+      }
+      const norm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
       for (const g of it.segmentos) {
-        const rows = await gaql(env, `SELECT user_interest.user_interest_id, user_interest.name, user_interest.taxonomy_type FROM user_interest WHERE user_interest.name LIKE '%${g.busca}%' AND user_interest.taxonomy_type = '${g.tipo}' AND user_interest.launched_to_all = TRUE`);
-        const u = melhor(rows, "userInterest");
+        const b = norm(g.busca);
+        const cand = catalogo.filter((x) => x.taxonomyType === g.tipo && norm(x.name).includes(b));
+        const u = cand.sort((a, c) => (norm(c.name) === b) - (norm(a.name) === b) || (c.launchedToAll === true) - (a.launchedToAll === true) || String(a.name).length - String(c.name).length)[0];
         if (!u) { faltando.push(g.nome); continue; }
         const idU = String(u.userInterestId || String(u.resourceName || "").split("/").pop());
         if (ja.has(idU)) continue;

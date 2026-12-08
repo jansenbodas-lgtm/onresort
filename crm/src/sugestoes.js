@@ -34,8 +34,8 @@ const DIA_PT = { MONDAY: "seg", TUESDAY: "ter", WEDNESDAY: "qua", THURSDAY: "qui
 const MATCH = ["EXACT", "PHRASE", "BROAD"];
 const MATCH_PT = { EXACT: "exata", PHRASE: "frase", BROAD: "ampla" };
 const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha", "renda_familiar",
-  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h"];
-const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h"];
+  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes"];
+const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes"];
 const IDIOMAS = { pt: ["1014", "Português"], en: ["1000", "Inglês"], es: ["1003", "Espanhol"], zh_CN: ["1017", "Chinês (simplificado)"], zh_TW: ["1018", "Chinês (tradicional)"], fr: ["1002", "Francês"], it: ["1004", "Italiano"], de: ["1001", "Alemão"] };
 export const RENDA = {
   INCOME_RANGE_90_UP: "10% mais ricos", INCOME_RANGE_80_90: "11–20%", INCOME_RANGE_70_80: "21–30%", INCOME_RANGE_60_70: "31–40%",
@@ -396,7 +396,10 @@ function normalizarExtra(it, est) {
     case "novo_anuncio":
       x.anuncio = validarAnuncio(it.anuncio, "anúncio novo");
       x.exceto = lista(it.exceto, 30);
-      x.descricao = `Criar 1 anúncio novo (PAUSADO) em cada grupo que já existe, levando para ${x.anuncio.url_final}`;
+      x.substituir = !!it.substituir;
+      x.descricao = x.substituir
+        ? `Trocar o anúncio: criar 1 anúncio novo ATIVO em cada grupo e pausar os anúncios atuais, levando para ${x.anuncio.url_final}`
+        : `Criar 1 anúncio novo (PAUSADO) em cada grupo que já existe, levando para ${x.anuncio.url_final}`;
       x.detalhes = txtAnuncio(x.anuncio).replace(/^  /gm, "") + (x.exceto.length ? `\nNão entra nos grupos: ${x.exceto.join(", ")}` : "");
       break;
     case "adicionar_locais":
@@ -467,6 +470,14 @@ function normalizarExtra(it, est) {
       if (!x.codigos.length) throw new Error("Informe os idiomas (pt, en, es, zh_CN…).");
       x.descricao = `Idiomas: somar ${x.codigos.map((c) => IDIOMAS[c][1]).join(", ")} aos idiomas atuais da campanha`;
       break;
+    case "parcela_impressoes":
+      x.topo_pct = it.topo_pct == null || it.topo_pct === "" ? 80 : Number(String(it.topo_pct).replace(",", "."));
+      if (!(x.topo_pct >= 10 && x.topo_pct <= 100)) throw new Error("Parcela de impressões desejada inválida (10 a 100%).");
+      x.cpc_teto = Number(String(it.cpc_teto).replace(",", "."));
+      if (!(x.cpc_teto >= 0.1 && x.cpc_teto <= 100)) throw new Error("CPC máximo (teto) inválido.");
+      if (est && est.lance && est.lance !== "TARGET_IMPRESSION_SHARE") throw new Error("A campanha não usa Parcela de impressões desejada.");
+      x.descricao = `Parcela de impressões desejada: ${x.topo_pct}% no topo absoluto (1º lugar), CPC máximo ${brl(x.cpc_teto)}`;
+      break;
     case "horario_24h":
       x.descricao = `Horário dos anúncios: ${est && est.nome ? (est.tem_horario ? "programação atual → " : "já está em ") : ""}24 h, todos os dias (remove a programação de horário)`;
       break;
@@ -505,7 +516,11 @@ async function operacoesExtra(env, campanhaId, it, est) {
       const fora = new Set(it.exceto.map((n) => n.toLowerCase()));
       for (const [gid, nome] of Object.entries(est.grupos)) {
         if (fora.has(String(nome).toLowerCase())) continue;
-        ops.push({ adGroupAdOperation: { create: { adGroup: `customers/${cid}/adGroups/${gid}`, status: "PAUSED", ad: { finalUrls: [it.anuncio.url_final], responsiveSearchAd: rsa(it.anuncio) } } } });
+        ops.push({ adGroupAdOperation: { create: { adGroup: `customers/${cid}/adGroups/${gid}`, status: it.substituir ? "ENABLED" : "PAUSED", ad: { finalUrls: [it.anuncio.url_final], responsiveSearchAd: rsa(it.anuncio) } } } });
+        if (it.substituir) {
+          const atuais = await gaql(env, `SELECT ad_group_ad.resource_name FROM ad_group_ad WHERE ad_group.id = ${gid} AND ad_group_ad.status = 'ENABLED'`);
+          atuais.forEach((a) => ops.push({ adGroupAdOperation: { update: { resourceName: a.adGroupAd.resourceName, status: "PAUSED" }, updateMask: "status" } }));
+        }
       }
       return ops;
     }
@@ -600,6 +615,8 @@ async function operacoesExtra(env, campanhaId, it, est) {
         .forEach((idL) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, language: { languageConstant: `languageConstants/${idL}` } } } }));
       return ops;
     }
+    case "parcela_impressoes":
+      return [{ campaignOperation: { update: { resourceName: camp, targetImpressionShare: { location: "ABSOLUTE_TOP_OF_PAGE", locationFractionMicros: String(Math.round(it.topo_pct * 10000)), cpcBidCeilingMicros: micros(it.cpc_teto) } }, updateMask: "target_impression_share.location,target_impression_share.location_fraction_micros,target_impression_share.cpc_bid_ceiling_micros" } }];
     case "horario_24h": {
       const sch = await gaql(env, `SELECT campaign_criterion.resource_name FROM campaign_criterion WHERE campaign.id = ${campanhaId} AND campaign_criterion.type = 'AD_SCHEDULE' AND campaign_criterion.status != 'REMOVED'`);
       sch.forEach((c) => ops.push({ campaignCriterionOperation: { remove: c.campaignCriterion.resourceName } }));

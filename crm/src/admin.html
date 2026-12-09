@@ -75,6 +75,7 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .dh small{color:var(--ink2)}
 .tag.ads{background:#e8f0fe;color:#1a56b8}
 .origem-ad{display:grid;gap:6px;margin-bottom:10px}.origem-ad div{display:flex;gap:10px;font-size:13px}.origem-ad span{min-width:110px;color:var(--ink2)}
+.lix{width:100%;border-collapse:collapse;font-size:13px}.lix th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);padding:6px 8px;border-bottom:1px solid #e5ddd2}.lix td{padding:8px;border-bottom:1px solid #efe9e1;vertical-align:middle}
 .x{margin-left:auto;background:none;border:0;font-size:28px;line-height:1;color:var(--ink2)}
 .db{flex:1;overflow:auto;padding:16px 18px;display:grid;gap:16px;align-content:start}
 .acts{display:flex;gap:8px;flex-wrap:wrap}
@@ -204,6 +205,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <button class="btn btn-g" id="relBtn" title="Gasto de cada campanha do Google × qualidade dos leads no CRM">Relatório Google</button>
   <button class="btn btn-g" id="acsBtn" title="Visitas do portal apartamentos, imóveis mais clicados e relatório do Imovômetro">Acessos do site</button>
   <button class="btn btn-g" id="empBtn">Empreendimentos</button>
+  <button class="btn btn-g" id="lixBtn" title="Leads excluídos nos últimos 30 dias: dá para trazer de volta">🗑 Lixeira</button>
   <button class="btn btn-o" id="newLead">+ Novo lead</button>
 </header>
 
@@ -260,6 +262,11 @@ dialog h3{margin:0 0 12px;font-weight:500}
     <p class="small f full" id="negErr" style="color:var(--red);margin:0"></p>
     <div class="f full" style="display:flex;gap:8px;flex-direction:row;align-items:center"><button type="button" class="btn-del" id="negDel" hidden>Excluir proposta</button><span class="sp"></span><button type="button" class="btn btn-l" id="negCancel">Cancelar</button><button class="btn btn-o">Salvar proposta</button></div>
   </form>
+</dialog>
+<dialog id="dlgLix" style="width:min(760px,96vw)">
+  <div style="display:flex;align-items:center;gap:12px"><h3 style="margin-right:auto">🗑 Lixeira</h3><button class="btn btn-l" id="lixClose">Fechar ×</button></div>
+  <p class="small" style="margin:-6px 0 12px">Leads excluídos ficam aqui por 30 dias, com todo o histórico e as propostas. Depois disso são apagados de vez.</p>
+  <div id="lixBody"><p class="small">Carregando…</p></div>
 </dialog>
 <dialog id="dlgSug">
   <div style="display:flex;align-items:center;gap:12px;position:sticky;top:-1px;background:inherit;z-index:2"><h3 style="margin-right:auto">Sugestões para as campanhas (Google Ads e Meta)</h3><button class="btn btn-l" id="sugCloseTop" aria-label="Fechar">Fechar ×</button></div>
@@ -450,8 +457,8 @@ $("#drawer").addEventListener("click",function(e){
   if(b.id==="negAdd")return openNeg(null,current.id);
   if(b.id==="nAdd"){var t=$("#nTexto").value.trim();if(!t){$("#nTexto").focus();return}
     api("/api/leads/"+current.id+"/notas",{method:"POST",body:{tipo:$("#nTipo").value,texto:t}}).then(function(d){syncLead(d);toast("Atividade registrada")}).catch(function(err){toast(err.message)});return}
-  if(b.id==="dDel"&&confirm("Excluir "+current.nome+" e todo o histórico? Não dá para desfazer.")){var id=current.id;
-    api("/api/leads/"+id,{method:"DELETE"}).then(function(){leads=leads.filter(function(x){return x.id!==id});closeLead();render();toast("Lead excluído")}).catch(function(err){toast(err.message)})}
+  if(b.id==="dDel"&&confirm("Mover "+current.nome+" para a lixeira? Dá para trazer de volta em até 30 dias (botão Lixeira, no topo).")){var id=current.id;
+    api("/api/leads/"+id,{method:"DELETE"}).then(function(){leads=leads.filter(function(x){return x.id!==id});closeLead();render();toast("Lead movido para a lixeira")}).catch(function(err){toast(err.message)})}
 });
 $("#drawer").addEventListener("click",function(e){var it=e.target.closest(".neg-item");if(it){var n=(current.negociacoes||[]).find(function(x){return String(x.id)===it.dataset.neg});if(n)openNeg(n,current.id)}});
 $("#ov").addEventListener("click",closeLead);
@@ -699,6 +706,17 @@ $("#acsBtn").onclick=function(){$("#dlgAcs").showModal();acsAtual()};
 $("#acsDias").onchange=acsAtual;
 $("#acsClose").onclick=function(){$("#dlgAcs").close()};
 $("#empBtn").onclick=function(){empRows();$("#dlgEmp").showModal()};
+/* Lixeira */
+function lixLoad(){$("#lixBody").innerHTML='<p class="small">Carregando…</p>';
+  api("/api/lixeira").then(function(d){var L=d.itens||[];
+    $("#lixBody").innerHTML=L.length?'<table class="lix"><thead><tr><th>Lead</th><th>Empreendimento</th><th>Etapa</th><th>Excluído em</th><th></th></tr></thead><tbody>'+L.map(function(x){
+      return'<tr data-lix="'+x.id+'"><td><b>'+esc(x.nome)+'</b><div class="small">'+esc(fmtTel(x.telefone))+'</div></td><td>'+esc(empNome(x.empreendimento))+'</td><td>'+esc((SMAP[x.stage]||{}).label||x.stage||"")+'</td><td>'+dt(x.excluido_em)+'</td><td style="white-space:nowrap"><button class="btn btn-o" data-rest>↩ Restaurar</button> <button class="btn-del" data-apagar title="Apagar de vez">Apagar</button></td></tr>'}).join("")+'</tbody></table>':'<p class="small">A lixeira está vazia.</p>'})
+  .catch(function(err){$("#lixBody").innerHTML='<p class="small" style="color:var(--red)">'+esc(err.message)+'</p>'})}
+$("#lixBtn").onclick=function(){lixLoad();$("#dlgLix").showModal()};
+$("#lixClose").onclick=function(){$("#dlgLix").close()};
+$("#lixBody").addEventListener("click",function(e){var tr=e.target.closest("tr[data-lix]");if(!tr)return;var id=tr.dataset.lix;
+  if(e.target.closest("[data-rest]")){api("/api/lixeira/"+id+"/restaurar",{method:"POST",body:{}}).then(function(){toast("Lead restaurado");lixLoad();load()}).catch(function(err){toast(err.message)})}
+  if(e.target.closest("[data-apagar]")&&confirm("Apagar este lead de vez? Aqui não dá para desfazer.")){api("/api/lixeira/"+id,{method:"DELETE"}).then(function(){toast("Apagado de vez");lixLoad()}).catch(function(err){toast(err.message)})}});
 $("#empClose").onclick=function(){$("#dlgEmp").close()};
 $("#googleBtn").onclick=function(){var b=this;b.disabled=true;$("#migrarRes").textContent="Conectando ao Google Ads…";
   api("/api/google/teste").then(function(d){$("#migrarRes").innerHTML="✓ Conectado à conta "+esc(d.conta)+". "+d.etapas.map(function(e){return(e.encontrada?"✓ ":"✗ ")+esc(e.conversao)}).join(" · ")+(d.etapas.some(function(e){return!e.encontrada})?" — as marcadas com ✗ não existem no Google Ads (Metas → Conversões).":"")}).catch(function(err){$("#migrarRes").textContent="Erro: "+err.message}).then(function(){b.disabled=false})};

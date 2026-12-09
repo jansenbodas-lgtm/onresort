@@ -41,6 +41,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS negociacoes (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), unidade TEXT, tipologia TEXT, valor_tabela REAL, valor_proposta REAL, entrada REAL, condicao TEXT, validade TEXT, status TEXT NOT NULL DEFAULT 'em_analise', observacoes TEXT, legado TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_neg_lead ON negociacoes(lead_id)`,
   // leads importados que foram excluídos no CRM: a importação não os traz de volta
+  `CREATE TABLE IF NOT EXISTS lixeira (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER, nome TEXT, telefone TEXT, empreendimento TEXT, stage TEXT, excluido_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), dados TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS legado_excluido (legado TEXT PRIMARY KEY, excluido_em TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))`
 ];
 let schemaOk = false;
@@ -902,6 +903,7 @@ async function handleApi(request, env, url, ctx) {
     if (parts.length === 2 && m === "PATCH") return updateEmp(slugify(decodeURIComponent(parts[1])), request, env);
     return json({ ok: false, error: "Método não permitido." }, 405);
   }
+  if (parts[0] === "lixeira") return handleLixeira(parts, m, env);
   if (parts[0] === "negociacoes") return handleNegociacoes(parts, m, request, env, url, ctx);
   if (parts[0] !== "leads") return json({ ok: false, error: "Rota não encontrada." }, 404);
   if (parts.length === 1 && m === "GET") return listLeads(url, env);
@@ -916,7 +918,13 @@ async function handleApi(request, env, url, ctx) {
     }
     if (m === "PATCH") return updateLead(id, request, env, ctx);
     if (m === "DELETE") {
-      const alvo = await env.DB.prepare("SELECT legado FROM leads WHERE id = ?").bind(id).first();
+      const alvo = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first();
+      if (!alvo) return json({ ok: false, error: "Lead não encontrado." }, 404);
+      // guarda tudo na lixeira antes de apagar (pode ser restaurado em até 30 dias)
+      const { results: ats } = await env.DB.prepare("SELECT * FROM atividades WHERE lead_id = ?").bind(id).all();
+      const { results: ngs } = await env.DB.prepare("SELECT * FROM negociacoes WHERE lead_id = ?").bind(id).all();
+      await env.DB.prepare("INSERT INTO lixeira (lead_id, nome, telefone, empreendimento, stage, excluido_em, dados) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, alvo.nome, alvo.telefone, alvo.empreendimento, alvo.stage, now(), JSON.stringify({ lead: alvo, atividades: ats, negociacoes: ngs })).run();
       if (alvo && alvo.legado) await env.DB.prepare("INSERT OR IGNORE INTO legado_excluido (legado) VALUES (?)").bind(alvo.legado).run();
       await env.DB.batch([
         env.DB.prepare("DELETE FROM atividades WHERE lead_id = ?").bind(id),
@@ -952,3 +960,50 @@ export default {
     return new Response("Não encontrado", { status: 404 });
   }
 };
+
+
+/* ---------- Lixeira: leads excluídos ficam 30 dias e podem voltar ---------- */
+const LIXEIRA_DIAS = 30;
+async function colunas(db, tabela) {
+  const { results } = await db.prepare(`PRAGMA table_info(${tabela})`).all();
+  return new Set(results.map((c) => c.name));
+}
+function insertDe(db, tabela, cols, obj, semId) {
+  const ks = Object.keys(obj).filter((k) => cols.has(k) && !(semId && k === "id"));
+  return db.prepare(`INSERT INTO ${tabela} (${ks.join(", ")}) VALUES (${ks.map(() => "?").join(", ")})`).bind(...ks.map((k) => obj[k]));
+}
+async function handleLixeira(parts, m, env) {
+  const db = env.DB;
+  const limite = new Date(Date.now() - LIXEIRA_DIAS * 864e5).toISOString();
+  await db.prepare("DELETE FROM lixeira WHERE excluido_em < ?").bind(limite).run();
+  if (parts.length === 1 && m === "GET") {
+    const { results } = await db.prepare("SELECT id, lead_id, nome, telefone, empreendimento, stage, excluido_em FROM lixeira ORDER BY id DESC LIMIT 500").all();
+    return json({ ok: true, dias: LIXEIRA_DIAS, itens: results });
+  }
+  const lid = Number(parts[1]);
+  if (!Number.isInteger(lid) || lid <= 0) return json({ ok: false, error: "ID inválido." }, 400);
+  const item = await db.prepare("SELECT * FROM lixeira WHERE id = ?").bind(lid).first();
+  if (!item) return json({ ok: false, error: "Item não está mais na lixeira." }, 404);
+  if (parts.length === 2 && m === "DELETE") {
+    await db.prepare("DELETE FROM lixeira WHERE id = ?").bind(lid).run();
+    return json({ ok: true });
+  }
+  if (parts.length === 3 && parts[2] === "restaurar" && m === "POST") {
+    const d = JSON.parse(item.dados || "{}");
+    const lead = d.lead || {};
+    const [cL, cA, cN] = await Promise.all([colunas(db, "leads"), colunas(db, "atividades"), colunas(db, "negociacoes")]);
+    // volta com o mesmo número, se ninguém tiver ocupado
+    const ocupado = await db.prepare("SELECT id FROM leads WHERE id = ?").bind(lead.id).first();
+    const r = await insertDe(db, "leads", cL, { ...lead, updated_at: now() }, !!ocupado).run();
+    const novoId = ocupado ? r.meta.last_row_id : lead.id;
+    const ops = [];
+    (d.atividades || []).forEach((a) => ops.push(insertDe(db, "atividades", cA, { ...a, lead_id: novoId }, true)));
+    (d.negociacoes || []).forEach((n) => ops.push(insertDe(db, "negociacoes", cN, { ...n, lead_id: novoId }, true)));
+    ops.push(db.prepare("INSERT INTO atividades (lead_id, tipo, texto) VALUES (?, 'sistema', ?)").bind(novoId, "Lead restaurado da lixeira (tinha sido excluído em " + item.excluido_em.slice(0, 10).split("-").reverse().join("/") + ")"));
+    if (lead.legado) ops.push(db.prepare("DELETE FROM legado_excluido WHERE legado = ?").bind(lead.legado));
+    ops.push(db.prepare("DELETE FROM lixeira WHERE id = ?").bind(lid));
+    await db.batch(ops);
+    return json({ ok: true, id: novoId });
+  }
+  return json({ ok: false, error: "Método não permitido." }, 405);
+}

@@ -260,7 +260,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   </form>
 </dialog>
 <dialog id="dlgSug">
-  <h3>Sugestões para as campanhas (Google Ads e Meta)</h3>
+  <div style="display:flex;align-items:center;gap:12px;position:sticky;top:-1px;background:inherit;z-index:2"><h3 style="margin-right:auto">Sugestões para as campanhas (Google Ads e Meta)</h3><button class="btn btn-l" id="sugCloseTop" aria-label="Fechar">Fechar ×</button></div>
   <p class="small" style="margin:-6px 0 12px">Nada muda sem você clicar em <b>Aplicar</b>. Antes de aplicar, o CRM testa tudo na plataforma (Google ou Meta); se algum item for recusado, nada é alterado. As mudanças ficam no histórico de alterações de cada plataforma.</p>
   <div id="sugBody"><p class="small">Carregando…</p></div>
   <div style="display:flex;justify-content:flex-end;margin-top:8px"><button class="btn btn-l" id="sugClose">Fechar</button></div>
@@ -567,7 +567,7 @@ $("#sugBody").addEventListener("click",function(e){var box=e.target.closest(".su
   api(SB+id+"/aplicar",{method:"POST",body:{itens:itens}}).then(function(d){if(!d.ok)throw new Error(d.error);toast(d.status==="aplicada"?"Mudanças aplicadas no "+(PL==="Meta"?"Meta Ads":"Google Ads"):"Aplicado em parte: veja os itens");sugLoad()})
     .catch(function(err){ap.disabled=false;msg.style.color="var(--red)";msg.textContent=err.message})});
 $("#sugBtn").onclick=function(){$("#dlgSug").showModal();sugLoad()};
-$("#sugClose").onclick=function(){$("#dlgSug").close()};
+$("#sugClose").onclick=$("#sugCloseTop").onclick=function(){$("#dlgSug").close()};
 sugCount();
 
 /* Relatório Meta Ads × CRM */

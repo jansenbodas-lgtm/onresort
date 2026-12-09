@@ -34,8 +34,8 @@ const DIA_PT = { MONDAY: "seg", TUESDAY: "ter", WEDNESDAY: "qua", THURSDAY: "qui
 const MATCH = ["EXACT", "PHRASE", "BROAD"];
 const MATCH_PT = { EXACT: "exata", PHRASE: "frase", BROAD: "ampla" };
 const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha", "renda_familiar",
-  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes"];
-const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes"];
+  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes", "conversoes_principal"];
+const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes", "conversoes_principal"];
 const IDIOMAS = { pt: ["1014", "Português"], en: ["1000", "Inglês"], es: ["1003", "Espanhol"], zh_CN: ["1017", "Chinês (simplificado)"], zh_TW: ["1018", "Chinês (tradicional)"], fr: ["1002", "Francês"], it: ["1004", "Italiano"], de: ["1001", "Alemão"] };
 export const RENDA = {
   INCOME_RANGE_90_UP: "10% mais ricos", INCOME_RANGE_80_90: "11–20%", INCOME_RANGE_70_80: "21–30%", INCOME_RANGE_60_70: "31–40%",
@@ -470,6 +470,12 @@ function normalizarExtra(it, est) {
       if (!x.codigos.length) throw new Error("Informe os idiomas (pt, en, es, zh_CN…).");
       x.descricao = `Idiomas: somar ${x.codigos.map((c) => IDIOMAS[c][1]).join(", ")} aos idiomas atuais da campanha`;
       break;
+    case "conversoes_principal":
+      x.prefixo = curto(it.prefixo || "CRM_", 20);
+      x.principais = lista(it.principais, 20);
+      x.descricao = `Conversões (vale para a conta toda): as ações que começam com “${x.prefixo}” (etapas do CRM) ficam SECUNDÁRIAS` +
+        (x.principais.length ? `; ficam PRINCIPAIS: ${x.principais.join(", ")}` : "; as demais não são alteradas") + ". O resultado mostra como cada ação ficou.";
+      break;
     case "parcela_impressoes":
       x.topo_pct = it.topo_pct == null || it.topo_pct === "" ? 80 : Number(String(it.topo_pct).replace(",", "."));
       if (!(x.topo_pct >= 10 && x.topo_pct <= 100)) throw new Error("Parcela de impressões desejada inválida (10 a 100%).");
@@ -615,6 +621,25 @@ async function operacoesExtra(env, campanhaId, it, est) {
         .forEach((idL) => ops.push({ campaignCriterionOperation: { create: { campaign: camp, language: { languageConstant: `languageConstants/${idL}` } } } }));
       return ops;
     }
+    case "conversoes_principal": {
+      const acoes = await gaql(env, `SELECT conversion_action.resource_name, conversion_action.name, conversion_action.type, conversion_action.primary_for_goal FROM conversion_action WHERE conversion_action.status = 'ENABLED'`);
+      const pref = it.prefixo.toLowerCase(), princ = new Set(it.principais.map((n) => n.toLowerCase()));
+      const estado = [], mudou = [];
+      for (const a of acoes) {
+        const c = a.conversionAction || {}, nome = String(c.name || ""), agora = c.primaryForGoal === true;
+        let quer = agora;
+        if (nome.toLowerCase().startsWith(pref)) quer = false;
+        if (princ.has(nome.toLowerCase())) quer = true;
+        if (quer !== agora) {
+          ops.push({ conversionActionOperation: { update: { resourceName: c.resourceName, primaryForGoal: quer }, updateMask: "primary_for_goal" } });
+          mudou.push(`${nome}: ${agora ? "principal" : "secundária"} → ${quer ? "principal" : "secundária"}`);
+        }
+        estado.push(`${nome} (${quer ? "PRINCIPAL" : "secundária"})`);
+      }
+      it.encontrados = mudou; it.estado = estado;
+      if (!ops.length) throw new Error(`Nada a mudar, já está assim. Ações de conversão da conta: ${estado.join("; ")}`);
+      return ops;
+    }
     case "parcela_impressoes":
       return [{ campaignOperation: { update: { resourceName: camp, targetImpressionShare: { location: "ABSOLUTE_TOP_OF_PAGE", locationFractionMicros: String(Math.round(it.topo_pct * 10000)), cpcBidCeilingMicros: micros(it.cpc_teto) } }, updateMask: "target_impression_share.location,target_impression_share.location_fraction_micros,target_impression_share.cpc_bid_ceiling_micros" } }];
     case "horario_24h": {
@@ -737,7 +762,7 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
   }
   if (soTeste) {
     await env.DB.prepare("UPDATE google_sugestoes SET resultado = NULL WHERE id = ? AND status = 'pendente'").bind(id).run();
-    return { ok: true, teste: true, itens: ops.map((o) => o.it.descricao + ((o.it.recusados || []).length ? ` (o Google não aceita nesta campanha e serão pulados: ${o.it.recusados.join("; ")})` : "")) };
+    return { ok: true, teste: true, itens: ops.map((o) => o.it.descricao + (o.it.tipo === "conversoes_principal" ? ` → vai mudar: ${(o.it.encontrados || []).join("; ")} · como fica: ${(o.it.estado || []).join("; ")}` : "") + ((o.it.recusados || []).length ? ` (o Google não aceita nesta campanha e serão pulados: ${o.it.recusados.join("; ")})` : "")) };
   }
   const resultado = [];
   for (const o of ops) {
@@ -746,7 +771,7 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
       const d = await executar(o, false);
       const recursos = (d.results || []).map((x) => x.resourceName)
         .concat((d.mutateOperationResponses || []).map((x) => Object.values(x)[0] && Object.values(x)[0].resourceName).filter(Boolean));
-      const extraTxt = it.tipo === "publicos_observacao" ? ` → adicionados: ${(it.encontrados || []).join(", ") || "nenhum novo"}${(it.nao_encontrados || []).length ? ` · não encontrados no Google: ${it.nao_encontrados.join(", ")}` : ""}${(it.recusados || []).length ? ` · recusados pelo Google nesta campanha: ${it.recusados.join("; ")}` : ""}` : "";
+      const extraTxt = it.tipo === "conversoes_principal" ? ` → mudou: ${(it.encontrados || []).join("; ")} · como ficou: ${(it.estado || []).join("; ")}` : it.tipo === "publicos_observacao" ? ` → adicionados: ${(it.encontrados || []).join(", ") || "nenhum novo"}${(it.nao_encontrados || []).length ? ` · não encontrados no Google: ${it.nao_encontrados.join(", ")}` : ""}${(it.recusados || []).length ? ` · recusados pelo Google nesta campanha: ${it.recusados.join("; ")}` : ""}` : "";
       resultado.push({ item: i, ok: true, descricao: it.descricao + extraTxt, recursos });
     } catch (err) {
       resultado.push({ item: i, ok: false, descricao: it.descricao, erro: err.message });

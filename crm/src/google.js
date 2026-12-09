@@ -374,3 +374,53 @@ export async function mutateGeral(env, mutateOperations, validateOnly = false) {
   if (!r.ok) throw new Error(erroGoogleAds(d, r.status));
   return d;
 }
+
+/* ---------- De qual campanha / conjunto (grupo de anúncios) o lead veio ---------- */
+const NOMES_MS = 6 * 3600 * 1000;
+export async function nomesGoogle(env, forcar = false) {
+  const c = await getConfig(env.DB, "google_nomes");
+  if (c && c.valor && !forcar && Date.now() - c.em < NOMES_MS) return c.valor;
+  const rows = await gaql(env, "SELECT campaign.id, campaign.name, ad_group.id, ad_group.name FROM ad_group WHERE ad_group.status != 'REMOVED'");
+  const v = { campanhas: {}, grupos: {} };
+  rows.forEach((x) => { v.campanhas[String(x.campaign.id)] = x.campaign.name; v.grupos[String(x.adGroup.id)] = x.adGroup.name; });
+  await setConfig(env.DB, "google_nomes", v);
+  return v;
+}
+const soNum = (v) => /^\d{5,}$/.test(String(v || "").trim()) ? String(v).trim() : "";
+// nomes já em cache, sem chamar o Google (para a lista/pipeline)
+export function conjuntoDoLead(nomes, l) {
+  if (!nomes || !/google/i.test(l.utm_source || "")) return null;
+  const g = soNum(l.utm_content), c = soNum(l.utm_campaign);
+  if (!g && !c) return null;
+  return { campanha: (c && nomes.campanhas[c]) || l.utm_campaign || "", conjunto: (g && nomes.grupos[g]) || l.utm_content || "" };
+}
+// ficha do lead: pelos UTMs; sem UTM, pelo clique (gclid) no relatório de cliques do Google
+export async function origemGoogle(env, l) {
+  if (/google/i.test(l.utm_source || "") && (soNum(l.utm_content) || soNum(l.utm_campaign))) {
+    let nomes = await nomesGoogle(env);
+    const g = soNum(l.utm_content), c = soNum(l.utm_campaign);
+    if ((g && !nomes.grupos[g]) || (c && !nomes.campanhas[c])) nomes = await nomesGoogle(env, true);
+    return { campanha: (c && nomes.campanhas[c]) || l.utm_campaign || "", conjunto: (g && nomes.grupos[g]) || l.utm_content || "", palavra: l.utm_term || "", fonte: "link do anúncio" };
+  }
+  const gclid = String(l.gclid || "").replace(/[^\w-]/g, "");
+  if (!gclid) return null;
+  const cache = await getConfig(env.DB, "google_gclid_origem");
+  const mapa = (cache && cache.valor) || {};
+  if (mapa[gclid]) return mapa[gclid];
+  const base = new Date(l.created_at || Date.now());
+  if (Date.now() - base.getTime() > 89 * 864e5) return null; // o Google só guarda os cliques dos últimos 90 dias
+  for (const delta of [0, -1, 1]) {
+    const d = new Date(base.getTime() + delta * 864e5).toISOString().slice(0, 10);
+    const rows = await gaql(env, `SELECT campaign.name, ad_group.name, click_view.keyword_info.text FROM click_view WHERE segments.date = '${d}' AND click_view.gclid = '${gclid}'`).catch(() => []);
+    if (rows.length) {
+      const x = rows[0];
+      const o = { campanha: x.campaign.name, conjunto: x.adGroup && x.adGroup.name || "", palavra: (x.clickView && x.clickView.keywordInfo && x.clickView.keywordInfo.text) || "", fonte: "clique do Google (gclid)" };
+      mapa[gclid] = o;
+      const chaves = Object.keys(mapa);
+      if (chaves.length > 2000) delete mapa[chaves[0]];
+      await setConfig(env.DB, "google_gclid_origem", mapa);
+      return o;
+    }
+  }
+  return null;
+}

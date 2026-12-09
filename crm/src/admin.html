@@ -73,6 +73,8 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .dh{padding:16px 18px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:flex-start}
 .dh h2{margin:0;font-size:20px;font-weight:500}
 .dh small{color:var(--ink2)}
+.tag.ads{background:#e8f0fe;color:#1a56b8}
+.origem-ad{display:grid;gap:6px;margin-bottom:10px}.origem-ad div{display:flex;gap:10px;font-size:13px}.origem-ad span{min-width:110px;color:var(--ink2)}
 .x{margin-left:auto;background:none;border:0;font-size:28px;line-height:1;color:var(--ink2)}
 .db{flex:1;overflow:auto;padding:16px 18px;display:grid;gap:16px;align-content:start}
 .acts{display:flex;gap:8px;flex-wrap:wrap}
@@ -355,6 +357,7 @@ function kpis(){var base=empLeads(),tot=base.length,by={};STAGES.forEach(functio
 function card(l){var tags="";
   if(!empAtual())tags+=empTag(l.empreendimento);
   if(l.outros>0)tags+='<span class="tag warn" title="Também cadastrado em outro empreendimento">+'+l.outros+' empreend.</span>';
+  if(l.anuncio&&l.anuncio.conjunto)tags+='<span class="tag ads" title="Campanha: '+esc(l.anuncio.campanha)+'">🎯 '+esc(l.anuncio.conjunto)+'</span>';
   if(l.interesse)tags+='<span class="tag">'+esc(l.interesse)+'</span>';
   if(l.objetivo==="Investir")tags+='<span class="tag inv">Investidor</span>';
   if(l.visita_em)tags+='<span class="tag ok">🏠 '+dt(l.visita_em)+'</span>';
@@ -424,7 +427,8 @@ function drawer(){var l=current,s=SMAP[l.stage]||{};
      (l.stage==="sem_interesse"?'<label class="f full"><span>Por que não tem interesse?</span><select name="motivo_perda">'+opt(l.motivo_perda,["Só queria informação","Procura outra região","Procura outro tipo de imóvel","Fora do orçamento","Não quer investir agora","Não lembra do cadastro","Contato errado/spam","Outro"])+'</select></label>':'')+
      '<label class="f full"><span>Observações</span><textarea name="observacoes">'+esc(l.observacoes||"")+'</textarea></label>'+
     '</form>'+
-    (l.utm_source||l.cidade?'<div class="small">'+[l.utm_source&&("Campanha: "+[l.utm_source,l.utm_medium,l.utm_campaign].filter(Boolean).join(" / ")),l.cidade&&("Local: "+l.cidade)].filter(Boolean).map(esc).join(" · ")+'</div>':'')+
+    (l.anuncio?'<div class="sec">Veio do anúncio</div><div class="origem-ad">'+[["Campanha",l.anuncio.campanha],["Conjunto",l.anuncio.conjunto],["Palavra-chave",l.anuncio.palavra]].filter(function(x){return x[1]}).map(function(x){return'<div><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>'}).join("")+'</div>':(l.utm_content||l.utm_term?'<div class="sec">Veio do anúncio</div><div class="origem-ad">'+[["Campanha",l.utm_campaign],["Conjunto / conteúdo",l.utm_content],["Termo",l.utm_term]].filter(function(x){return x[1]}).map(function(x){return'<div><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>'}).join("")+'</div>':''))+
+    ((l.utm_source&&!l.anuncio)||l.cidade?'<div class="small">'+[l.utm_source&&!l.anuncio&&("Campanha: "+[l.utm_source,l.utm_medium,l.utm_campaign].filter(Boolean).join(" / ")),l.cidade&&("Local: "+l.cidade)].filter(Boolean).map(esc).join(" · ")+'</div>':'')+
     '<div class="sec">Propostas</div>'+
     '<div class="neg-list">'+((l.negociacoes||[]).map(negItem).join("")||'<div class="small">Nenhuma proposta registrada.</div>')+'</div>'+
     '<div class="neg-new"><button class="btn btn-l" id="negAdd">🤝 Registrar proposta</button></div>'+

@@ -9,7 +9,7 @@ import ADMIN_HTML from "./admin.html";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
 import { metaAdsEnabled, relatorioMeta, analiseMeta, listarSugestoesMeta, criarSugestaoMeta, aplicarSugestaoMeta, recusarSugestaoMeta } from "./metaads.js";
 import { listarSugestoes, criarSugestao, aplicarSugestao, recusarSugestao } from "./sugestoes.js";
-import { enviarEtapaGoogle, googleEnabled, buscarConversoes, relatorioGoogle, analiseCampanha } from "./google.js";
+import { enviarEtapaGoogle, googleEnabled, buscarConversoes, relatorioGoogle, analiseCampanha, nomesGoogle, conjuntoDoLead, origemGoogle } from "./google.js";
 
 export const STAGES = ["novo", "tentando_contato", "consegui_falar", "visita_marcada", "visitou", "negociacao", "proposta", "venda", "sem_interesse", "perdido"];
 export const STAGE_LABEL = {
@@ -508,6 +508,10 @@ async function listLeads(url, env) {
       }
     });
   }
+  if (googleEnabled(env) && results.some((r) => /google/i.test(r.utm_source || ""))) {
+    const nomes = await nomesGoogle(env).catch(() => null);
+    results.forEach((r) => { const o = conjuntoDoLead(nomes, r); if (o) r.anuncio = o; });
+  }
   return json({ ok: true, stages: STAGES.map((s) => ({ id: s, label: STAGE_LABEL[s] })), leads: results });
 }
 
@@ -907,6 +911,7 @@ async function handleApi(request, env, url, ctx) {
   if (parts.length === 2) {
     if (m === "GET") {
       const l = await getLead(env.DB, id);
+      if (l && googleEnabled(env)) l.anuncio = await origemGoogle(env, l).catch(() => null);
       return l ? json({ ok: true, lead: l }) : json({ ok: false, error: "Lead não encontrado." }, 404);
     }
     if (m === "PATCH") return updateLead(id, request, env, ctx);

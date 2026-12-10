@@ -622,7 +622,32 @@ async function operacoesExtra(env, campanhaId, it, est) {
       return ops;
     }
     case "conversoes_principal": {
-      const acoes = await gaql(env, `SELECT conversion_action.resource_name, conversion_action.name, conversion_action.type, conversion_action.primary_for_goal FROM conversion_action WHERE conversion_action.status = 'ENABLED'`);
+      const acoes = await gaql(env, `SELECT conversion_action.resource_name, conversion_action.name, conversion_action.type, conversion_action.primary_for_goal, conversion_action.counting_type, conversion_action.tag_snippets FROM conversion_action WHERE conversion_action.status = 'ENABLED'`);
+      // diagnóstico: quantas conversões cada ação marcou nesta campanha, dia a dia (14 dias), e o rótulo de cada tag do site
+      let diag = "";
+      try {
+        const rs = await gaql(env, `SELECT segments.conversion_action_name, segments.date, metrics.conversions, metrics.all_conversions FROM campaign WHERE campaign.id = ${campanhaId} AND segments.date DURING LAST_14_DAYS AND metrics.all_conversions > 0`);
+        const por = {};
+        for (const r of rs) {
+          const n = (r.segments || {}).conversionActionName || "?", d = String((r.segments || {}).date || "").slice(5).split("-").reverse().join("/");
+          const c = Number((r.metrics || {}).conversions || 0), t = Number((r.metrics || {}).allConversions || 0);
+          (por[n] = por[n] || { c: 0, t: 0, dias: [] });
+          por[n].c += c; por[n].t += t; por[n].dias.push(`${d}: ${+t.toFixed(2)}`);
+        }
+        const linhas = Object.entries(por).sort((a, b) => b[1].t - a[1].t)
+          .map(([n, v]) => `${n}: ${+v.c.toFixed(2)} na coluna Conversões, ${+v.t.toFixed(2)} no total (${v.dias.sort().join(", ")})`);
+        let rotSwell = "";
+        try {
+          const html = await (await fetch("https://swell.lancamentocyrela.com.br/lp/", { headers: { "user-agent": "crm-diagnostico" } })).text();
+          rotSwell = ((html.match(/name="gads-label"\s+content="([^"]+)"/) || [])[1] || "").split("/").pop();
+        } catch (e) {}
+        const rot = acoes.map((a) => a.conversionAction || {}).filter((c) => c.type === "WEBPAGE").map((c) => {
+          const snip = JSON.stringify(c.tagSnippets || []), m = snip.match(/AW-\d+\/([A-Za-z0-9_-]+)/);
+          return `${c.name}: rótulo ${m ? m[1] : "?"}${rotSwell && m && m[1] === rotSwell ? " (← É A TAG DO SITE DO SWELL)" : ""}, conta ${c.countingType === "ONE_PER_CLICK" ? "uma por clique" : "todas"}`;
+        });
+        diag = (rotSwell ? ` ‖ Rótulo usado pelo site do SWELL: ${rotSwell}` : "") + ` ‖ CONVERSÕES DESTA CAMPANHA NOS ÚLTIMOS 14 DIAS, POR AÇÃO: ${linhas.join("; ") || "nenhuma"} ‖ TAGS DO SITE: ${rot.join("; ")}`;
+      } catch (e) { diag = ` ‖ (não consegui ler as conversões por ação: ${e.message})`; }
+      it.diagnostico = diag;
       const pref = it.prefixo.toLowerCase(), princ = new Set(it.principais.map((n) => n.toLowerCase()));
       const estado = [], mudou = [];
       for (const a of acoes) {
@@ -637,7 +662,7 @@ async function operacoesExtra(env, campanhaId, it, est) {
         estado.push(`${nome} (${quer ? "PRINCIPAL" : "secundária"})`);
       }
       it.encontrados = mudou; it.estado = estado;
-      if (!ops.length) throw new Error(`Nada a mudar, já está assim. Ações de conversão da conta: ${estado.join("; ")}`);
+      if (!ops.length) throw new Error(`Nada a mudar, já está assim. Ações de conversão da conta: ${estado.join("; ")}${diag}`);
       return ops;
     }
     case "parcela_impressoes":
@@ -762,7 +787,7 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
   }
   if (soTeste) {
     await env.DB.prepare("UPDATE google_sugestoes SET resultado = NULL WHERE id = ? AND status = 'pendente'").bind(id).run();
-    return { ok: true, teste: true, itens: ops.map((o) => o.it.descricao + (o.it.tipo === "conversoes_principal" ? ` → vai mudar: ${(o.it.encontrados || []).join("; ")} · como fica: ${(o.it.estado || []).join("; ")}` : "") + ((o.it.recusados || []).length ? ` (o Google não aceita nesta campanha e serão pulados: ${o.it.recusados.join("; ")})` : "")) };
+    return { ok: true, teste: true, itens: ops.map((o) => o.it.descricao + (o.it.tipo === "conversoes_principal" ? ` → vai mudar: ${(o.it.encontrados || []).join("; ")} · como fica: ${(o.it.estado || []).join("; ")}${o.it.diagnostico || ""}` : "") + ((o.it.recusados || []).length ? ` (o Google não aceita nesta campanha e serão pulados: ${o.it.recusados.join("; ")})` : "")) };
   }
   const resultado = [];
   for (const o of ops) {
@@ -771,7 +796,7 @@ export async function aplicarSugestao(env, id, escolhidos, { soTeste = false } =
       const d = await executar(o, false);
       const recursos = (d.results || []).map((x) => x.resourceName)
         .concat((d.mutateOperationResponses || []).map((x) => Object.values(x)[0] && Object.values(x)[0].resourceName).filter(Boolean));
-      const extraTxt = it.tipo === "conversoes_principal" ? ` → mudou: ${(it.encontrados || []).join("; ")} · como ficou: ${(it.estado || []).join("; ")}` : it.tipo === "publicos_observacao" ? ` → adicionados: ${(it.encontrados || []).join(", ") || "nenhum novo"}${(it.nao_encontrados || []).length ? ` · não encontrados no Google: ${it.nao_encontrados.join(", ")}` : ""}${(it.recusados || []).length ? ` · recusados pelo Google nesta campanha: ${it.recusados.join("; ")}` : ""}` : "";
+      const extraTxt = it.tipo === "conversoes_principal" ? ` → mudou: ${(it.encontrados || []).join("; ")} · como ficou: ${(it.estado || []).join("; ")}${it.diagnostico || ""}` : it.tipo === "publicos_observacao" ? ` → adicionados: ${(it.encontrados || []).join(", ") || "nenhum novo"}${(it.nao_encontrados || []).length ? ` · não encontrados no Google: ${it.nao_encontrados.join(", ")}` : ""}${(it.recusados || []).length ? ` · recusados pelo Google nesta campanha: ${it.recusados.join("; ")}` : ""}` : "";
       resultado.push({ item: i, ok: true, descricao: it.descricao + extraTxt, recursos });
     } catch (err) {
       resultado.push({ item: i, ok: false, descricao: it.descricao, erro: err.message });

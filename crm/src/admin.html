@@ -74,6 +74,8 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .dh h2{margin:0;font-size:20px;font-weight:500}
 .dh small{color:var(--ink2)}
 .tag.ads{background:#e8f0fe;color:#1a56b8}
+.meta-off{margin-top:8px}.lnk{border:0;background:none;color:var(--blue,#1B87D1);text-decoration:underline;cursor:pointer;font:inherit;padding:0}
+.chk-meta{display:block!important;padding:10px 12px;border:1px solid var(--line,#ddd);border-radius:10px;font-size:13px;line-height:1.4;cursor:pointer}.chk-meta input{width:auto!important;height:auto!important;display:inline!important;margin:0 6px 0 0;vertical-align:-2px}.chk-meta small{display:block;color:var(--ink2);margin-top:4px}
 .origem-ad{display:grid;gap:6px;margin-bottom:10px}.origem-ad div{display:flex;gap:10px;font-size:13px}.origem-ad span{min-width:110px;color:var(--ink2)}
 .lix{width:100%;border-collapse:collapse;font-size:13px}.lix th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink2);padding:6px 8px;border-bottom:1px solid #e5ddd2}.lix td{padding:8px;border-bottom:1px solid #efe9e1;vertical-align:middle}
 .x{margin-left:auto;background:none;border:0;font-size:28px;line-height:1;color:var(--ink2)}
@@ -238,6 +240,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
     <label class="f"><span>Objetivo</span><select name="objetivo"><option value="">—</option><option>Investir</option><option>Morar</option><option>Os dois</option></select></label>
     <label class="f"><span>Origem</span><select name="origem"><option>Indicação</option><option>Plantão / estande</option><option>Ligação</option><option>WhatsApp direto</option><option>Instagram</option><option>Facebook</option><option>Evento</option><option>Carteira de clientes</option><option>Outro</option></select></label>
     <label class="f"><span>Etapa</span><select name="stage" id="newStage"></select></label>
+    <label class="f full chk-meta"><input type="checkbox" name="veio_meta" value="1"> <b>Veio de anúncio pago do Meta</b> (Facebook / Instagram)<small>Deixe desmarcado para indicação, plantão, portal, ligação etc.: o lead não é enviado ao Meta e não conta para as campanhas de lá.</small></label>
     <label class="f full"><span>Próxima ação</span><input name="proxima_acao" placeholder="Ex.: Ligar amanhã às 10h" autocomplete="off"></label>
     <label class="f full"><span>Observações</span><textarea name="observacoes" placeholder="Como chegou, o que procura, orçamento…"></textarea></label>
     <p class="small f full" id="newErr" style="color:var(--red);margin:0"></p>
@@ -436,6 +439,7 @@ function drawer(){var l=current,s=SMAP[l.stage]||{};
     '</form>'+
     (l.anuncio?'<div class="sec">Veio do anúncio</div><div class="origem-ad">'+[["Campanha",l.anuncio.campanha],["Conjunto",l.anuncio.conjunto],["Palavra-chave",l.anuncio.palavra]].filter(function(x){return x[1]}).map(function(x){return'<div><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>'}).join("")+'</div>':(l.utm_content||l.utm_term?'<div class="sec">Veio do anúncio</div><div class="origem-ad">'+[["Campanha",l.utm_campaign],["Conjunto / conteúdo",l.utm_content],["Termo",l.utm_term]].filter(function(x){return x[1]}).map(function(x){return'<div><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>'}).join("")+'</div>':''))+
     ((l.utm_source&&!l.anuncio)||l.cidade?'<div class="small">'+[l.utm_source&&!l.anuncio&&("Campanha: "+[l.utm_source,l.utm_medium,l.utm_campaign].filter(Boolean).join(" / ")),l.cidade&&("Local: "+l.cidade)].filter(Boolean).map(esc).join(" · ")+'</div>':'')+
+    (l.sem_meta?'<div class="small meta-off">🚫 Não enviado ao Meta: cadastro manual que não veio de anúncio. <button type="button" class="lnk" data-meta="0">Veio de anúncio do Meta? Passar a enviar</button></div>':'')+
     '<div class="sec">Propostas</div>'+
     '<div class="neg-list">'+((l.negociacoes||[]).map(negItem).join("")||'<div class="small">Nenhuma proposta registrada.</div>')+'</div>'+
     '<div class="neg-new"><button class="btn btn-l" id="negAdd">🤝 Registrar proposta</button></div>'+
@@ -450,6 +454,7 @@ $("#drawer").addEventListener("click",function(e){
   var b=e.target.closest("button");if(!b)return;
   if(b.id==="dClose")return closeLead();
   if(b.dataset.open)return openLead(b.dataset.open);
+  if(b.dataset.meta!=null){api("/api/leads/"+current.id,{method:"PATCH",body:{sem_meta:0}}).then(function(d){syncLead(d);toast("As próximas etapas deste lead vão para o Meta");openLead(current.id)}).catch(function(err){toast(err.message)});return}
   if(b.dataset.st){if(b.dataset.st===current.stage)return;api("/api/leads/"+current.id,{method:"PATCH",body:{stage:b.dataset.st}}).then(function(d){syncLead(d);toast("Etapa: "+SMAP[b.dataset.st].label)}).catch(function(err){toast(err.message)});return}
   if(b.id==="dSave"){var f=$("#fLead"),body={};$$("input,select,textarea",f).forEach(function(i){body[i.name]=i.value});
     if(body.visita_em)body.visita_em=new Date(body.visita_em).toISOString();
@@ -529,7 +534,7 @@ $("#newLead").onclick=function(){novoLead()};
 $("#board").addEventListener("click",function(e){var b=e.target.closest(".col-add");if(b){e.stopPropagation();novoLead(b.dataset.stage)}});
 $("#fNew [name=telefone]").addEventListener("input",function(e){var d=e.target.value.replace(/\D/g,"").slice(0,11);e.target.value=d.length>10?d.replace(/(\d{2})(\d{5})(\d{0,4})/,"($1) $2-$3"):d.length>6?d.replace(/(\d{2})(\d{4})(\d{0,4})/,"($1) $2-$3"):d.length>2?d.replace(/(\d{2})(\d{0,5})/,"($1) $2"):d});
 $("#cancelNew").onclick=function(){$("#dlgNew").close()};
-$("#fNew").addEventListener("submit",function(e){e.preventDefault();var body={manual:true};$$("input,select,textarea",e.target).forEach(function(i){if(i.name)body[i.name]=i.value});
+$("#fNew").addEventListener("submit",function(e){e.preventDefault();var body={manual:true};$$("input,select,textarea",e.target).forEach(function(i){if(i.name)body[i.name]=i.type==="checkbox"?i.checked:i.value});
   $("#newErr").textContent="";
   api("/api/leads",{method:"POST",body:body}).then(function(d){$("#dlgNew").close();toast(d.duplicado?"Esse telefone já estava no CRM: abri o lead existente":"Lead adicionado");load().then(function(){openLead(d.id)})}).catch(function(err){$("#newErr").textContent=err.message})});
 

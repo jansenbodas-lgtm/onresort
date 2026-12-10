@@ -48,6 +48,8 @@ let schemaOk = false;
 async function ensureSchema(db) {
   if (schemaOk) return;
   await db.batch(SCHEMA.map((s) => db.prepare(s)));
+  // colunas novas em bancos já existentes (ignora o erro se já existir)
+  try { await db.prepare("ALTER TABLE leads ADD COLUMN sem_meta INTEGER NOT NULL DEFAULT 0").run(); } catch (e) {}
   schemaOk = true;
 }
 
@@ -142,7 +144,7 @@ function metaInBackground(env, ctx, leadId, fn) {
   ctx.waitUntil((async () => {
     try {
       const lead = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(leadId).first();
-      if (!lead) return;
+      if (!lead || lead.sem_meta) return; // cadastro manual que não veio de anúncio do Meta
       const emp = await getEmp(env.DB, lead.empreendimento);
       const menv = metaEnvFor(env, emp);
       if (!metaEnabled(menv)) return;
@@ -401,6 +403,9 @@ async function createLead(request, env, admin, ctx) {
   const cta = clean(b.cta, 120);
   const interesse = clean(b.interesse, 80);
   const via = manual ? `cadastro manual (${origem})` : `site · ${origem}`;
+  // cadastro manual só vai para o Meta se o corretor marcar que veio de anúncio do Meta
+  const veioMeta = b.veio_meta === true || b.veio_meta === "1" || b.veio_meta === "true" || b.veio_meta === "on";
+  const semMeta = manual && !veioMeta;
   // dados do navegador: quando a landing encaminha pelo próprio servidor, vêm no corpo
   const fbp = manual ? null : clean(b.fbp, 200);
   const fbc = manual ? null : clean(b.fbc, 300);
@@ -417,7 +422,8 @@ async function createLead(request, env, admin, ctx) {
       .bind(manual ? null : nome, email, interesse, clean(b.objetivo, 40), fbp, fbc, clientIp, userAgent, now(), dup.id).run();
     await logActivity(env.DB, dup.id, "sistema", `Novo contato pelo ${via}${interesse ? ` (${interesse})` : ""}`);
     notify(env, ctx, { id: dup.id, duplicado: true, empreendimento: emp.nome, nome, telefone, email, interesse, origem });
-    metaInBackground(env, ctx, dup.id, (menv, lead) => metaLead(menv, lead, { eventId, novo: false, manual, sourceUrl }));
+    if (manual && veioMeta) await env.DB.prepare("UPDATE leads SET sem_meta = 0 WHERE id = ?").bind(dup.id).run();
+    if (!semMeta) metaInBackground(env, ctx, dup.id, (menv, lead) => metaLead(menv, lead, { eventId, novo: false, manual, sourceUrl }));
     return json({ ok: true, id: dup.id, duplicado: true }, 200, CORS);
   }
 
@@ -435,7 +441,8 @@ async function createLead(request, env, admin, ctx) {
     referrer: manual ? null : clean(b.referrer, 300),
     pagina: manual ? null : sourceUrl,
     cidade: manual ? null : clean(b.cidade, 120) || [cf.city, cf.region].filter(Boolean).join(" / ") || null,
-    user_agent: userAgent, fbp, fbc, client_ip: clientIp
+    user_agent: userAgent, fbp, fbc, client_ip: clientIp,
+    sem_meta: semMeta ? 1 : 0
   };
   UTM.forEach((k) => (row[k] = clean(b[k], 160)));
   const cols = Object.keys(row);
@@ -443,6 +450,7 @@ async function createLead(request, env, admin, ctx) {
     .bind(...cols.map((c) => row[c])).run();
   const id = r.meta.last_row_id;
   await logActivity(env.DB, id, "sistema", manual ? `Lead cadastrado manualmente · origem: ${origem}` : `Lead recebido pelo ${via}`);
+  if (manual) await logActivity(env.DB, id, "meta", semMeta ? "Meta Ads: não envia (cadastro manual que não veio de anúncio do Meta)" : "Meta Ads: cadastro manual marcado como vindo de anúncio do Meta");
   notify(env, ctx, { id, duplicado: false, empreendimento: emp.nome, nome, telefone, email, interesse, objetivo: row.objetivo, origem });
   metaInBackground(env, ctx, id, (menv, lead) => metaLead(menv, lead, { eventId, novo: true, manual, sourceUrl }));
   return json({ ok: true, id }, 201, CORS);
@@ -532,6 +540,7 @@ async function updateLead(id, request, env, ctx) {
     sets.push(`${k} = ?`); vals.push(v);
     if (k === "telefone") { sets.push("telefone_digitos = ?"); vals.push(digitsOf(v)); }
   }
+  if ("sem_meta" in b) { sets.push("sem_meta = ?"); vals.push(b.sem_meta === true || b.sem_meta === 1 || b.sem_meta === "1" ? 1 : 0); }
   if ("empreendimento" in b) {
     const novoEmp = slugify(b.empreendimento);
     if (novoEmp && novoEmp !== current.empreendimento) {

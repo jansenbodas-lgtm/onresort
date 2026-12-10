@@ -493,8 +493,10 @@ function normalizarExtra(it, est) {
       x.pausar_url = lista(it.pausar_url, 10);
       x.extensoes = !!it.extensoes;
       x.ativar_campanha = !!it.ativar_campanha;
-      if (!x.grupos.length && !x.anuncios_url.length && !x.pausar_url.length && !x.extensoes && !x.ativar_campanha) throw new Error("Nada para publicar.");
-      x.descricao = "Publicar: " + [x.ativar_campanha && "ativar a campanha", x.grupos.length && `ativar os grupos ${x.grupos.map((g) => `“${g}”`).join(", ")}`,
+      x.pausar_grupos = lista(it.pausar_grupos, 30);
+      if (!x.grupos.length && !x.anuncios_url.length && !x.pausar_url.length && !x.extensoes && !x.ativar_campanha && !x.pausar_grupos.length) throw new Error("Nada para publicar.");
+      x.descricao = (x.pausar_grupos.length && !x.grupos.length && !x.anuncios_url.length && !x.extensoes && !x.ativar_campanha ? "" : "Publicar: ") + [x.ativar_campanha && "ativar a campanha", x.grupos.length && `ativar os grupos ${x.grupos.map((g) => `“${g}”`).join(", ")}`,
+        x.pausar_grupos.length && `pausar ${x.pausar_grupos.length > 1 ? "os grupos" : "o grupo"} ${x.pausar_grupos.map((g) => `“${g}”`).join(", ")}`,
         x.anuncios_url.length && `ativar os anúncios pausados que levam para ${x.anuncios_url.join(", ")}`,
         x.pausar_url.length && `pausar os anúncios que levam para ${x.pausar_url.join(", ")}`,
         x.extensoes && "ativar as extensões pausadas"].filter(Boolean).join("; ");
@@ -676,6 +678,12 @@ async function operacoesExtra(env, campanhaId, it, est) {
       return [{ campaignOperation: { update: { resourceName: camp, targetSpend: { cpcBidCeilingMicros: micros(it.cpc_max) } }, updateMask: "target_spend.cpc_bid_ceiling_micros" } }];
     case "publicar": {
       if (it.ativar_campanha) ops.push({ campaignOperation: { update: { resourceName: camp, status: "ENABLED" }, updateMask: "status" } });
+      if ((it.pausar_grupos || []).length) {
+        const pausar = new Set(it.pausar_grupos.map((g) => g.toLowerCase()));
+        const ga = await gaql(env, `SELECT ad_group.resource_name, ad_group.name FROM ad_group WHERE campaign.id = ${campanhaId} AND ad_group.status = 'ENABLED'`);
+        ga.filter((g) => pausar.has(String(g.adGroup.name).toLowerCase()))
+          .forEach((g) => ops.push({ adGroupOperation: { update: { resourceName: g.adGroup.resourceName, status: "PAUSED" }, updateMask: "status" } }));
+      }
       if (it.grupos.length) {
         const quer = new Set(it.grupos.map((g) => g.toLowerCase()));
         const gs = await gaql(env, `SELECT ad_group.resource_name, ad_group.name, ad_group.status FROM ad_group WHERE campaign.id = ${campanhaId} AND ad_group.status = 'PAUSED'`);

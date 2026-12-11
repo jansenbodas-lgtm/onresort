@@ -48,6 +48,35 @@ const mesISO = (v) => { const s = clean(v, 7); return s && /^\d{4}-(0[1-9]|1[0-2
 const aniv = (v) => { const s = clean(v, 10); if (!s) return null; if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s; const m = s.match(/^-{0,2}(\d{2})-(\d{2})$/); return m ? `--${m[1]}-${m[2]}` : null; };
 const hojeSP = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 
+/* ---------- Previsão automática da comissão ---------- */
+// Toda venda ativa com comissão aparece na "Previsão por mês" sem precisar lançar parcelas:
+// se a venda não tem parcelas, o CRM cria uma parcela automática com a comissão inteira no mês da venda.
+// Enquanto for a única parcela e não estiver recebida, ela acompanha o valor da comissão (o mês pode ser
+// trocado à mão e é mantido). Ao lançar ou dividir parcelas, ou mudar o valor dela à mão, ela deixa de ser automática.
+export const DESC_AUTO = "Comissão (automática)";
+async function previsaoAuto(db, vendaId) {
+  const v = await db.prepare("SELECT id, status, data_venda, valor_comissao FROM vendas WHERE id = ?").bind(vendaId).first();
+  if (!v) return;
+  const { results: ps } = await db.prepare("SELECT * FROM vendas_parcelas WHERE venda_id = ?").bind(vendaId).all();
+  const valor = Number(v.valor_comissao) || 0;
+  const mes = (v.data_venda || hojeSP()).slice(0, 7);
+  if (!ps.length) {
+    if (v.status === "ativa" && valor > 0)
+      await db.prepare("INSERT INTO vendas_parcelas (venda_id, mes, valor, descricao) VALUES (?, ?, ?, ?)").bind(vendaId, mes, valor, DESC_AUTO).run();
+    return;
+  }
+  const auto = ps.length === 1 && ps[0].descricao === DESC_AUTO && !ps[0].pago ? ps[0] : null;
+  if (!auto) return;
+  if (v.status !== "ativa" || valor <= 0) { await db.prepare("DELETE FROM vendas_parcelas WHERE id = ?").bind(auto.id).run(); return; }
+  if (auto.valor !== valor) await db.prepare("UPDATE vendas_parcelas SET valor = ? WHERE id = ?").bind(valor, auto.id).run();
+}
+async function previsaoAutoTodas(db) {
+  const { results } = await db.prepare(`SELECT v.id FROM vendas v WHERE (v.status = 'ativa' AND v.valor_comissao > 0
+    AND NOT EXISTS (SELECT 1 FROM vendas_parcelas p WHERE p.venda_id = v.id))
+    OR EXISTS (SELECT 1 FROM vendas_parcelas p WHERE p.venda_id = v.id AND p.descricao = ? AND p.pago = 0)`).bind(DESC_AUTO).all();
+  for (const r of results) await previsaoAuto(db, r.id);
+}
+
 /* ---------- Cópia automática quando o lead fecha ---------- */
 export async function copiarParaVendas(db, leadId) {
   await ensure(db);
@@ -61,6 +90,7 @@ export async function copiarParaVendas(db, leadId) {
   }
   const r = await db.prepare(`INSERT INTO vendas (lead_id, empreendimento, nome, email, telefone, data_venda, unidade, valor_venda)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(leadId, l.empreendimento, l.nome, l.email, l.telefone, hojeSP(), l.unidade, l.valor ?? null).run();
+  await previsaoAuto(db, r.meta.last_row_id);
   return r.meta.last_row_id;
 }
 // leads que já estavam em "Venda fechada" antes do CRM de vendas existir
@@ -127,6 +157,7 @@ export async function handleVendas(parts, m, request, env, readBody, json) {
   // /api/vendas, /api/vendas/:id, /api/vendas/:id/parcelas, /api/vendas/parcelas/:id, /api/vendas/aniversarios
   if (parts.length === 1 && m === "GET") {
     await sincronizar(db);
+    await previsaoAutoTodas(db);
     const { results: vendas } = await db.prepare("SELECT * FROM vendas ORDER BY data_venda DESC, id DESC").all();
     const { results: parcelas } = await db.prepare("SELECT * FROM vendas_parcelas ORDER BY mes, id").all();
     const porVenda = {};
@@ -146,6 +177,7 @@ export async function handleVendas(parts, m, request, env, readBody, json) {
     row.data_venda = row.data_venda || hojeSP();
     const cols = Object.keys(row);
     const r = await db.prepare(`INSERT INTO vendas (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`).bind(...cols.map((c) => row[c])).run();
+    await previsaoAuto(db, r.meta.last_row_id);
     return json({ ok: true, venda: await obter(db, r.meta.last_row_id) }, 201);
   }
   if (parts[1] === "parcelas") {
@@ -158,7 +190,8 @@ export async function handleVendas(parts, m, request, env, readBody, json) {
       const b = await readBody(request);
       const sets = [], vals = [];
       if ("mes" in b) { const x = mesISO(b.mes); if (!x) return json({ ok: false, error: "Mês inválido." }, 400); sets.push("mes = ?"); vals.push(x); }
-      if ("valor" in b) { const x = money(b.valor); if (x == null) return json({ ok: false, error: "Valor inválido." }, 400); sets.push("valor = ?"); vals.push(x); }
+      if ("valor" in b) { const x = money(b.valor); if (x == null) return json({ ok: false, error: "Valor inválido." }, 400); sets.push("valor = ?"); vals.push(x);
+        if (p.descricao === DESC_AUTO && !("descricao" in b)) { sets.push("descricao = ?"); vals.push("Comissão"); } }
       if ("descricao" in b) { sets.push("descricao = ?"); vals.push(clean(b.descricao, 160)); }
       if ("pago" in b) { const pg = b.pago === true || b.pago === 1 || b.pago === "1" || b.pago === "true"; sets.push("pago = ?", "pago_em = ?"); vals.push(pg ? 1 : 0, pg ? (dataISO(b.pago_em) || hojeSP()) : null); }
       if (!sets.length) return json({ ok: false, error: "Nada para atualizar." }, 400);
@@ -176,6 +209,7 @@ export async function handleVendas(parts, m, request, env, readBody, json) {
     const row = valores(await readBody(request), v);
     const keys = Object.keys(row);
     if (keys.length) await db.prepare(`UPDATE vendas SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`).bind(...keys.map((k) => row[k]), now(), id).run();
+    await previsaoAuto(db, id);
     return json({ ok: true, venda: await obter(db, id) });
   }
   if (parts.length === 2 && m === "DELETE") {
@@ -205,6 +239,8 @@ export async function handleVendas(parts, m, request, env, readBody, json) {
       if (valor == null || valor <= 0) return json({ ok: false, error: "Informe o valor." }, 400);
       lista.push({ mes, valor, descricao: clean(b.descricao, 160) });
     }
+    // parcelas lançadas à mão substituem a parcela automática (não soma duas vezes)
+    await db.prepare("DELETE FROM vendas_parcelas WHERE venda_id = ? AND descricao = ? AND pago = 0").bind(id, DESC_AUTO).run();
     await db.batch(lista.map((p) => db.prepare("INSERT INTO vendas_parcelas (venda_id, mes, valor, descricao) VALUES (?, ?, ?, ?)").bind(id, p.mes, p.valor, p.descricao)));
     return json({ ok: true, venda: await obter(db, id) }, 201);
   }

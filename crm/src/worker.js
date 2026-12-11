@@ -7,7 +7,7 @@
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import VENDAS_HTML from "./vendas.html";
-import { handleVendas, copiarParaVendas, aniversariantes } from "./vendas.js";
+import { handleVendas, copiarParaVendas, aniversariantes, avisosAniversario } from "./vendas.js";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
 import { metaAdsEnabled, relatorioMeta, analiseMeta, listarSugestoesMeta, criarSugestaoMeta, aplicarSugestaoMeta, recusarSugestaoMeta } from "./metaads.js";
 import { listarSugestoes, criarSugestao, aplicarSugestao, recusarSugestao } from "./sugestoes.js";
@@ -954,6 +954,10 @@ async function handleApi(request, env, url, ctx) {
 }
 
 export default {
+  // todo dia às 8h (Brasília): avisos de aniversário dos clientes (WhatsApp do corretor + e-mail)
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(avisosAniversario(env).then((r) => console.log("avisos de aniversário", JSON.stringify(r))).catch((err) => console.error("avisos", err)));
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {

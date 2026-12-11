@@ -88,6 +88,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <div class="brand">NEGÓCIOS FECHADOS<small>vendas, comissões e recebimentos</small></div>
   <span class="sp"></span>
   <a class="btn btn-g" href="/">← CRM de leads</a>
+  <button class="btn btn-g" id="avBtn" title="WhatsApp do corretor e e-mail no dia do aniversário do cliente">🎂 Avisos</button>
   <a class="btn btn-g" id="csv" href="#">Exportar CSV</a>
   <button class="btn btn-o" id="novo">+ Venda manual</button>
 </header>
@@ -96,6 +97,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <div class="seg"><button class="on" data-view="mes">Previsão por mês</button><button data-view="lista">Vendas</button></div>
   <input type="search" id="q" placeholder="Buscar cliente, e-mail, telefone ou unidade">
   <select id="fEmp"><option value="">Todos os empreendimentos</option></select>
+  <select id="fCor"><option value="">Todos os corretores</option></select>
   <select id="fSt"><option value="ativa">Vendas ativas</option><option value="">Todas</option><option value="distratada">Distratadas</option></select>
 </div>
 <div class="kpis" id="kpis"></div>
@@ -106,6 +108,13 @@ dialog h3{margin:0 0 12px;font-weight:500}
 </main>
 <div class="ov" id="ov" hidden></div>
 <aside class="drawer" id="drawer" hidden></aside>
+<dialog id="dlgAv">
+  <h3>🎂 Avisos de aniversário</h3>
+  <p class="calc" style="margin:-6px 0 12px">Todo dia às 8h o CRM avisa quem faz aniversário: no <b>WhatsApp do corretor da venda</b> e sempre no <b>e-mail jansenbodas@gmail.com</b>. A mensagem traz um link para mandar os parabéns ao cliente.</p>
+  <div id="avStatus" class="parc"></div>
+  <p class="calc" id="avRes" style="margin:12px 0 0"></p>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap"><button class="btn btn-l" id="avTeste" title="Manda uma mensagem de teste em cada canal">Mandar teste</button><button class="btn btn-l" id="avAgora" title="Envia agora os avisos de quem faz aniversário hoje">Enviar avisos de hoje</button><button class="btn btn-l" id="avClose">Fechar</button></div>
+</dialog>
 <dialog id="dlgNovo">
   <h3>Venda manual</h3>
   <form id="fNovo" class="grid">
@@ -123,7 +132,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
 <script>
 (function(){"use strict";
 var $=function(s,c){return(c||document).querySelector(s)},$$=function(s,c){return Array.prototype.slice.call((c||document).querySelectorAll(s))};
-var vendas=[],aniv=[],hoje="",view="mes",cur=null,EMPN={};
+var vendas=[],aniv=[],hoje="",view="mes",cur=null,EMPN={},CORR=[],EMAILOK=false,CN={};
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function toast(t){var e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(function(){e.classList.remove("on")},2200)}
 function api(p,o){o=o||{};if(o.body&&typeof o.body!=="string"){o.body=JSON.stringify(o.body);o.headers={"content-type":"application/json"}}
@@ -138,15 +147,16 @@ function addMes(m,n){var p=m.split("-").map(Number),y=p[0],mo=p[1]+n;while(mo>12
 function fmtTel(t){var d=String(t||"").replace(/\D/g,"");if(d.length===13&&d.indexOf("55")===0)d=d.slice(2);if(d.length===11)return"("+d.slice(0,2)+") "+d.slice(2,7)+"-"+d.slice(7);if(d.length===10)return"("+d.slice(0,2)+") "+d.slice(2,6)+"-"+d.slice(6);return t||""}
 function wa(t,msg){var d=String(t||"").replace(/\D/g,"");if(d.length<=11)d="55"+d;return"https://wa.me/"+d+"?text="+encodeURIComponent(msg)}
 function empNome(s){return EMPN[s]||s||"—"}
-function filtradas(){var q=$("#q").value.trim().toLowerCase(),fe=$("#fEmp").value,fs=$("#fSt").value;
-  return vendas.filter(function(v){if(fe&&v.empreendimento!==fe)return false;if(fs&&v.status!==fs)return false;
+function corNome(id){return CN[id]||""}
+function filtradas(){var q=$("#q").value.trim().toLowerCase(),fe=$("#fEmp").value,fs=$("#fSt").value,fc=$("#fCor").value;
+  return vendas.filter(function(v){if(fe&&v.empreendimento!==fe)return false;if(fs&&v.status!==fs)return false;if(fc&&(fc==="-"?v.corretor:v.corretor!==fc))return false;
     return!q||[v.nome,v.email,v.telefone,v.unidade,v.cpf].join(" ").toLowerCase().indexOf(q)>-1})}
 
 /* ---------- Aniversários ---------- */
 function msgAniv(a){return"Olá, "+String(a.nome||"").split(" ")[0]+"! Feliz aniversário! 🎉 Desejo um novo ano cheio de saúde, alegrias e conquistas. Um grande abraço!"}
 function bday(){var b=$("#bday");var hj=aniv.filter(function(a){return a.hoje}),prox=aniv.filter(function(a){return!a.hoje}).slice(0,6);
   if(!hj.length&&!prox.length){b.hidden=true;return}
-  b.hidden=false;b.innerHTML=(hj.length?'<b>🎂 Aniversário hoje:</b> '+hj.map(function(a){return'<span class="pill">'+esc(a.nome)+(a.idade?" ("+a.idade+" anos)":"")+(a.telefone?'<a class="btn btn-wa" target="_blank" rel="noopener" href="'+esc(wa(a.telefone,msgAniv(a)))+'">Mandar parabéns</a>':'')+'</span>'}).join(" "):'')+
+  b.hidden=false;b.innerHTML=(hj.length?'<b>🎂 Aniversário hoje:</b> '+hj.map(function(a){return'<span class="pill">'+esc(a.nome)+(a.idade?" ("+a.idade+" anos)":"")+(a.corretor?' <span class="calc">· '+esc(corNome(a.corretor).split(" ")[0])+'</span>':'')+(a.telefone?'<a class="btn btn-wa" target="_blank" rel="noopener" href="'+esc(wa(a.telefone,msgAniv(a)))+'">Mandar parabéns</a>':'')+'</span>'}).join(" "):'')+
     (prox.length?'<span style="margin-left:'+(hj.length?"8px":"0")+'"><b>Próximos:</b> '+prox.map(function(a){return esc(a.nome.split(" ")[0])+" ("+dt(a.proximo).slice(0,5)+")"}).join(" · ")+'</span>':'');
   if(hj.length)document.title="🎂 "+hj.length+" aniversário(s) · Negócios fechados"}
 
@@ -164,7 +174,7 @@ function board(L){var mesAtual=hoje.slice(0,7),cols={},ids={};L.forEach(function
   var meses=[];for(var m=mesAtual;m<=maxMes&&meses.length<36;m=addMes(m,1))meses.push(m);
   var atras=ps.filter(function(p){return p.mes<mesAtual&&!p.pago}),recAnt=ps.filter(function(p){return p.mes<mesAtual&&p.pago});
   function card(p){var v=ids[p.venda_id]||{},a=!p.pago&&p.mes<mesAtual;
-    return'<div class="card'+(p.pago?" pago":"")+'" data-v="'+p.venda_id+'"><div class="nm">'+esc(v.nome)+'</div><div class="meta">'+esc(empNome(v.empreendimento))+(v.unidade?" · un. "+esc(v.unidade):"")+(p.descricao?" · "+esc(p.descricao):"")+'</div><div class="vl"><b>'+rs(p.valor)+'</b>'+(p.pago?'<span class="tag ok">Recebido</span>':a?'<span class="tag atr">'+esc(nomeMes(p.mes))+'</span>':'<span class="tag">Previsto</span>')+'</div></div>'}
+    return'<div class="card'+(p.pago?" pago":"")+'" data-v="'+p.venda_id+'"><div class="nm">'+esc(v.nome)+'</div><div class="meta">'+esc(empNome(v.empreendimento))+(v.unidade?" · un. "+esc(v.unidade):"")+(p.descricao?" · "+esc(p.descricao):"")+(v.corretor?" · "+esc(corNome(v.corretor).split(" ")[0]):"")+'</div><div class="vl"><b>'+rs(p.valor)+'</b>'+(p.pago?'<span class="tag ok">Recebido</span>':a?'<span class="tag atr">'+esc(nomeMes(p.mes))+'</span>':'<span class="tag">Previsto</span>')+'</div></div>'}
   function col(t,c,lista,extra){var tot=lista.reduce(function(s,p){return s+p.valor},0),pg=lista.filter(function(p){return p.pago}).reduce(function(s,p){return s+p.valor},0);
     return'<section class="col" style="--c:'+c+'"><div class="col-h"><b>'+t+'</b><span class="sum">'+rs(tot)+'</span>'+(lista.length?'<span class="rec">'+lista.length+' parcela(s)'+(pg?' · recebido '+rs(pg):'')+(extra||"")+'</span>':'')+'</div><div class="cards">'+lista.map(card).join("")+'</div></section>'}
   var h="";if(atras.length)h+=col("Atrasadas","#b3261e",atras);
@@ -174,9 +184,9 @@ function board(L){var mesAtual=hoje.slice(0,7),cols={},ids={};L.forEach(function
   if(L.length&&!ps.length)$("#board").insertAdjacentHTML("afterbegin",'<div class="empty" style="align-self:center;max-width:320px">Abra uma venda (aba “Vendas”) e lance as parcelas da comissão para ver a previsão por mês.</div>')}
 
 /* ---------- Lista de vendas ---------- */
-function lista(L){$("#list").innerHTML=L.length?'<table><thead><tr><th>Data</th><th>Cliente</th><th>Empreendimento</th><th class="num">Venda</th><th class="num">Comissão</th><th class="num">Recebido</th><th class="num">A receber</th><th>Aniversário</th><th>Situação</th></tr></thead><tbody>'+
+function lista(L){$("#list").innerHTML=L.length?'<table><thead><tr><th>Data</th><th>Cliente</th><th>Empreendimento</th><th>Corretor(a)</th><th class="num">Venda</th><th class="num">Comissão</th><th class="num">Recebido</th><th class="num">A receber</th><th>Aniversário</th><th>Situação</th></tr></thead><tbody>'+
   L.map(function(v){var rec=0,ar=0;(v.parcelas||[]).forEach(function(p){if(p.pago)rec+=p.valor;else ar+=p.valor});
-    return'<tr data-id="'+v.id+'"><td>'+dt(v.data_venda)+'</td><td><b>'+esc(v.nome)+'</b><div class="calc">'+esc(fmtTel(v.telefone))+(v.email?" · "+esc(v.email):"")+'</div></td><td>'+esc(empNome(v.empreendimento))+(v.unidade?'<div class="calc">un. '+esc(v.unidade)+'</div>':'')+'</td><td class="num">'+rs(v.valor_venda)+'</td><td class="num">'+rs(v.valor_comissao)+(v.comissao_pct?'<div class="calc">'+String(v.comissao_pct).replace(".",",")+'%</div>':'')+'</td><td class="num">'+rs(rec)+'</td><td class="num">'+rs(ar)+'</td><td>'+(v.aniversario?dt(v.aniversario.replace(/^--/,"0000-")).slice(0,5):'<span class="calc">—</span>')+'</td><td>'+(v.status==="ativa"?'<span class="tag ok">Ativa</span>':'<span class="tag atr">Distratada</span>')+'</td></tr>'}).join("")+'</tbody></table>'
+    return'<tr data-id="'+v.id+'"><td>'+dt(v.data_venda)+'</td><td><b>'+esc(v.nome)+'</b><div class="calc">'+esc(fmtTel(v.telefone))+(v.email?" · "+esc(v.email):"")+'</div></td><td>'+esc(empNome(v.empreendimento))+(v.unidade?'<div class="calc">un. '+esc(v.unidade)+'</div>':'')+'</td><td>'+(v.corretor?esc(corNome(v.corretor)):'<span class="tag atr">Definir</span>')+'</td><td class="num">'+rs(v.valor_venda)+'</td><td class="num">'+rs(v.valor_comissao)+(v.comissao_pct?'<div class="calc">'+String(v.comissao_pct).replace(".",",")+'%</div>':'')+'</td><td class="num">'+rs(rec)+'</td><td class="num">'+rs(ar)+'</td><td>'+(v.aniversario?dt(v.aniversario.replace(/^--/,"0000-")).slice(0,5):'<span class="calc">—</span>')+'</td><td>'+(v.status==="ativa"?'<span class="tag ok">Ativa</span>':'<span class="tag atr">Distratada</span>')+'</td></tr>'}).join("")+'</tbody></table>'
   :'<div class="empty">Nenhuma venda encontrada.</div>'}
 
 function render(){var L=filtradas();kpis(L);if(view==="mes")board(L);else lista(L);
@@ -186,7 +196,8 @@ function csv(L){var cols=["id","data_venda","nome","telefone","email","aniversar
   var rows=[cols.concat(["parcelas"]).join(";")].concat(L.map(function(v){return cols.map(function(c){return q(v[c])}).concat([q((v.parcelas||[]).map(function(p){return p.mes+" "+fmtIn(p.valor)+(p.pago?" (recebido)":"")}).join(" | "))]).join(";")}));
   return"﻿"+rows.join("\r\n")}
 function load(){return Promise.all([api("/api/vendas"),api("/api/empreendimentos").catch(function(){return{empreendimentos:[]}})]).then(function(r){
-  vendas=r[0].vendas;aniv=r[0].aniversarios||[];hoje=r[0].hoje;EMPN={};(r[1].empreendimentos||[]).forEach(function(e){EMPN[e.slug]=e.nome});
+  vendas=r[0].vendas;aniv=r[0].aniversarios||[];hoje=r[0].hoje;CORR=r[0].corretores||[];EMAILOK=!!r[0].email_aviso;CN={};CORR.forEach(function(c){CN[c.id]=c.nome});
+  var fc=$("#fCor"),cc=fc.value;fc.innerHTML='<option value="">Todos os corretores</option>'+CORR.map(function(c){return'<option value="'+c.id+'"'+(c.id===cc?" selected":"")+'>'+esc(c.nome)+'</option>'}).join("")+'<option value="-"'+(cc==="-"?" selected":"")+'>Sem corretor definido</option>';EMPN={};(r[1].empreendimentos||[]).forEach(function(e){EMPN[e.slug]=e.nome});
   var fe=$("#fEmp"),c=fe.value,us={};vendas.forEach(function(v){if(v.empreendimento)us[v.empreendimento]=1});
   fe.innerHTML='<option value="">Todos os empreendimentos</option>'+Object.keys(us).map(function(s){return'<option value="'+esc(s)+'"'+(s===c?" selected":"")+'>'+esc(empNome(s))+'</option>'}).join("");
   $("#dlEmp").innerHTML=Object.keys(EMPN).map(function(s){return'<option value="'+esc(s)+'">'+esc(EMPN[s])+'</option>'}).join("");
@@ -207,6 +218,7 @@ function drawer(){var v=cur,ps=v.parcelas||[],tot=ps.reduce(function(s,p){return
    '<label class="f"><span>CPF</span><input name="cpf" value="'+esc(v.cpf||"")+'"></label>'+
    '<label class="f full"><span>Endereço</span><input name="endereco" value="'+esc(v.endereco||"")+'"></label>'+
    '<div class="sec f full">Venda</div>'+
+   '<label class="f full"><span>Corretor(a) da venda (recebe o aviso de aniversário no WhatsApp)</span><select name="corretor"><option value="">— escolha —</option>'+CORR.map(function(c){return'<option value="'+c.id+'"'+(v.corretor===c.id?" selected":"")+'>'+esc(c.nome)+'</option>'}).join("")+'</select></label>'+
    '<label class="f"><span>Empreendimento</span><input name="empreendimento" list="dlEmp" value="'+esc(v.empreendimento||"")+'"></label>'+
    '<label class="f"><span>Unidade</span><input name="unidade" value="'+esc(v.unidade||"")+'"></label>'+
    '<label class="f"><span>Data da venda</span><input name="data_venda" type="date" value="'+esc(v.data_venda||"")+'"></label>'+
@@ -246,7 +258,17 @@ $("#ov").onclick=closeV;document.addEventListener("keydown",function(e){if(e.key
 $("#board").addEventListener("click",function(e){var c=e.target.closest(".card");if(c)openV(c.dataset.v)});
 $("#list").addEventListener("click",function(e){var r=e.target.closest("tr[data-id]");if(r)openV(r.dataset.id)});
 $$(".seg button").forEach(function(b){b.onclick=function(){$$(".seg button").forEach(function(x){x.classList.toggle("on",x===b)});view=b.dataset.view;$("#board").hidden=view!=="mes";$("#list").hidden=view!=="lista";render()}});
-var tq;$("#q").addEventListener("input",function(){clearTimeout(tq);tq=setTimeout(render,200)});["#fEmp","#fSt"].forEach(function(s){$(s).onchange=render});
+var tq;$("#q").addEventListener("input",function(){clearTimeout(tq);tq=setTimeout(render,200)});["#fEmp","#fSt","#fCor"].forEach(function(s){$(s).onchange=render});
+/* Avisos de aniversário */
+function avStatus(){$("#avStatus").innerHTML=CORR.map(function(c){return'<div class="prow" style="grid-template-columns:1fr auto"><div><div class="pm">WhatsApp de '+esc(c.nome)+'</div><div class="pd">'+(c.whatsapp?"configurado":"falta a chave do CallMeBot (Secret CALLMEBOT_"+c.id.toUpperCase()+")")+'</div></div><span class="tag '+(c.whatsapp?"ok":"atr")+'">'+(c.whatsapp?"Pronto":"Pendente")+'</span></div>'}).join("")+
+  '<div class="prow" style="grid-template-columns:1fr auto"><div><div class="pm">E-mail jansenbodas@gmail.com</div><div class="pd">'+(EMAILOK?"configurado":"falta ativar o e-mail da Cloudflare")+'</div></div><span class="tag '+(EMAILOK?"ok":"atr")+'">'+(EMAILOK?"Pronto":"Pendente")+'</span></div>'}
+function avRes(d){var L=[];if(d.email)L.push("E-mail: "+(d.email.ok?"✓ enviado":"✗ "+d.email.motivo));
+  if(d.whatsapp&&!Array.isArray(d.whatsapp))Object.keys(d.whatsapp).forEach(function(k){var r=d.whatsapp[k];L.push("WhatsApp "+k+": "+(r.ok?"✓ enviado":"✗ "+r.motivo))});
+  if(Array.isArray(d.whatsapp)){if(!d.aniversariantes)L.push("Ninguém faz aniversário hoje.");d.whatsapp.forEach(function(r){L.push(r.cliente+" → "+r.corretor+": "+(r.ok?"✓ WhatsApp enviado":"✗ "+r.motivo))})}
+  $("#avRes").innerHTML=L.map(esc).join("<br>")}
+$("#avBtn").onclick=function(){avStatus();$("#avRes").textContent="";$("#dlgAv").showModal()};$("#avClose").onclick=function(){$("#dlgAv").close()};
+$("#avTeste").onclick=function(){var b=this;b.disabled=true;$("#avRes").textContent="Enviando teste…";api("/api/vendas/avisos/testar",{method:"POST",body:{}}).then(avRes).catch(function(e){$("#avRes").textContent=e.message}).then(function(){b.disabled=false})};
+$("#avAgora").onclick=function(){var b=this;b.disabled=true;$("#avRes").textContent="Enviando…";api("/api/vendas/avisos/agora",{method:"POST",body:{}}).then(avRes).catch(function(e){$("#avRes").textContent=e.message}).then(function(){b.disabled=false})};
 $("#novo").onclick=function(){$("#fNovo").reset();$("#novoErr").textContent="";$("#dlgNovo").showModal()};$("#novoCancel").onclick=function(){$("#dlgNovo").close()};
 $("#fNovo").addEventListener("submit",function(e){e.preventDefault();var f=e.target,body={};$$("input",f).forEach(function(i){body[i.name]=i.value});
   api("/api/vendas",{method:"POST",body:body}).then(function(d){$("#dlgNovo").close();vendas.unshift(d.venda);render();openV(d.venda.id);toast("Venda criada")}).catch(function(err){$("#novoErr").textContent=err.message})});

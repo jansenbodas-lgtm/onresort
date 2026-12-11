@@ -32,9 +32,13 @@
     "GOOGLE_ADS_CUSTOMER_ID": "5221729215",
     // conta de anúncios da Meta (JANSEN&BODAS 1) do Relatório e das Sugestões Meta;
     // o acesso vem do Secret META_ADS_TOKEN (usuário do sistema com ads_read e ads_management)
-    "META_AD_ACCOUNT_ID": "222356023978895"
+    "META_AD_ACCOUNT_ID": "222356023978895",
+    // e-mail dos avisos de aniversário (remetente no domínio com Email Routing ativo)
+    "AVISO_EMAIL_DE": "crm@lancamentobarra.com.br"
   },
   //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN (Secrets) ligam o envio ao Google Ads
+  // avisos de aniversário: todo dia às 11h UTC = 8h em Brasília
+  "triggers": { "crons": ["0 11 * * *"] },
   "keep_vars": true,
   "observability": { "enabled": true }
 }

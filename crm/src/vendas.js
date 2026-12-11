@@ -3,6 +3,15 @@
 // - Valores (venda, comissão, parcelas) ficam SÓ aqui: nada disso é enviado ao Google nem à Meta.
 // - Previsão de recebimento: parcelas da comissão por mês (YYYY-MM), marcadas como recebidas.
 // - Aniversários: lista de quem faz aniversário hoje e nos próximos dias (para mandar mensagem).
+// - Aviso automático (todo dia às 8h, Brasília): WhatsApp para o corretor da venda e e-mail para o dono.
+//   WhatsApp pelo CallMeBot: Secrets CALLMEBOT_RAFAEL e CALLMEBOT_CARLA (a chave que cada corretor recebe).
+//   E-mail pelo Email Service da Cloudflare: binding AVISO_EMAIL (destino verificado) e variável AVISO_EMAIL_DE.
+
+// corretores das vendas (WhatsApp com DDI)
+export const CORRETORES = {
+  rafael: { nome: "Rafael Bodas", telefone: "5521996903909", chave: "CALLMEBOT_RAFAEL" },
+  carla: { nome: "Carla Jansen", telefone: "5521983799691", chave: "CALLMEBOT_CARLA" }
+};
 
 export const SCHEMA_VENDAS = [
   `CREATE TABLE IF NOT EXISTS vendas (id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id INTEGER UNIQUE,
@@ -20,6 +29,8 @@ let vendasOk = false;
 async function ensure(db) {
   if (vendasOk) return;
   await db.batch(SCHEMA_VENDAS.map((s) => db.prepare(s)));
+  // colunas novas em tabelas que já existem
+  for (const col of ["corretor TEXT"]) { try { await db.prepare(`ALTER TABLE vendas ADD COLUMN ${col}`).run(); } catch {} }
   vendasOk = true;
 }
 const now = () => new Date().toISOString();
@@ -72,7 +83,7 @@ function proximoAniversario(an, hoje) {
 export async function aniversariantes(db, dias = 7) {
   await ensure(db);
   const hoje = hojeSP();
-  const { results } = await db.prepare("SELECT id, nome, telefone, email, aniversario, empreendimento, status FROM vendas WHERE aniversario IS NOT NULL AND aniversario <> ''").all();
+  const { results } = await db.prepare("SELECT id, nome, telefone, email, aniversario, empreendimento, status, corretor FROM vendas WHERE aniversario IS NOT NULL AND aniversario <> ''").all();
   const lim = new Date(new Date(hoje + "T12:00:00Z").getTime() + dias * 86400000).toISOString().slice(0, 10);
   return results.map((v) => {
     const prox = proximoAniversario(v.aniversario, hoje);
@@ -82,7 +93,7 @@ export async function aniversariantes(db, dias = 7) {
 }
 
 /* ---------- API ---------- */
-const CAMPOS = ["empreendimento", "nome", "email", "telefone", "aniversario", "cpf", "endereco", "data_venda", "unidade", "valor_venda", "comissao_pct", "valor_comissao", "status", "observacoes"];
+const CAMPOS = ["corretor", "empreendimento", "nome", "email", "telefone", "aniversario", "cpf", "endereco", "data_venda", "unidade", "valor_venda", "comissao_pct", "valor_comissao", "status", "observacoes"];
 function valores(b, atual = {}) {
   const row = {};
   for (const k of CAMPOS) {
@@ -92,6 +103,7 @@ function valores(b, atual = {}) {
     else if (k === "data_venda") row[k] = dataISO(b[k]);
     else if (k === "aniversario") row[k] = aniv(b[k]);
     else if (k === "status") row[k] = ["ativa", "distratada"].includes(b[k]) ? b[k] : "ativa";
+    else if (k === "corretor") row[k] = CORRETORES[b[k]] ? b[k] : null;
     else row[k] = clean(b[k], k === "observacoes" || k === "endereco" ? 2000 : 160);
   }
   // comissão calculada pelo percentual quando o valor não foi informado
@@ -119,9 +131,14 @@ export async function handleVendas(parts, m, request, env, readBody, json) {
     const { results: parcelas } = await db.prepare("SELECT * FROM vendas_parcelas ORDER BY mes, id").all();
     const porVenda = {};
     parcelas.forEach((p) => (porVenda[p.venda_id] = porVenda[p.venda_id] || []).push(p));
-    return json({ ok: true, hoje: hojeSP(), vendas: vendas.map((v) => ({ ...v, parcelas: porVenda[v.id] || [] })), aniversarios: await aniversariantes(db, 30) });
+    return json({ ok: true, hoje: hojeSP(), vendas: vendas.map((v) => ({ ...v, parcelas: porVenda[v.id] || [] })), aniversarios: await aniversariantes(db, 30),
+      corretores: Object.entries(CORRETORES).map(([id, c]) => ({ id, nome: c.nome, whatsapp: !!env[c.chave] })), email_aviso: !!env.AVISO_EMAIL });
   }
   if (parts[1] === "aniversarios" && m === "GET") return json({ ok: true, hoje: hojeSP(), aniversarios: await aniversariantes(db, 7) });
+  // botão "Testar avisos": manda uma mensagem de teste por cada canal configurado
+  if (parts[1] === "avisos" && parts[2] === "testar" && m === "POST") return json({ ok: true, ...(await testarAvisos(env)) });
+  // reenvia hoje (mesmo se já enviado) — para conferir depois de configurar
+  if (parts[1] === "avisos" && parts[2] === "agora" && m === "POST") return json({ ok: true, ...(await avisosAniversario(env, { forcar: true })) });
   if (parts.length === 1 && m === "POST") {
     const b = await readBody(request);
     const row = valores(b);
@@ -192,4 +209,78 @@ export async function handleVendas(parts, m, request, env, readBody, json) {
     return json({ ok: true, venda: await obter(db, id) }, 201);
   }
   return json({ ok: false, error: "Método não permitido." }, 405);
+}
+
+/* ---------- Avisos de aniversário (WhatsApp do corretor + e-mail) ---------- */
+const primeiro = (n) => String(n || "").trim().split(/\s+/)[0];
+function waLink(tel, msg) { let d = String(tel || "").replace(/\D/g, ""); if (d.length <= 11) d = "55" + d; return `https://wa.me/${d}?text=${encodeURIComponent(msg)}`; }
+const msgCliente = (a) => `Olá, ${primeiro(a.nome)}! Feliz aniversário! 🎉 Desejo um novo ano cheio de saúde, alegrias e conquistas. Um grande abraço!`;
+async function whatsapp(env, corretorId, texto) {
+  const c = CORRETORES[corretorId];
+  if (!c) return { ok: false, motivo: "sem corretor" };
+  const chave = env[c.chave];
+  if (!chave) return { ok: false, motivo: `falta o Secret ${c.chave}` };
+  const url = `${env.CALLMEBOT_URL || "https://api.callmebot.com"}/whatsapp.php?phone=${c.telefone}&text=${encodeURIComponent(texto)}&apikey=${encodeURIComponent(chave)}`;
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    const t = await r.text();
+    return r.ok && !/error|invalid|not/i.test(t.slice(0, 300)) ? { ok: true } : { ok: false, motivo: `CallMeBot: ${t.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)}` };
+  } catch (err) { return { ok: false, motivo: err.message }; }
+}
+async function email(env, assunto, html, texto) {
+  if (!env.AVISO_EMAIL) return { ok: false, motivo: "falta configurar o e-mail (binding AVISO_EMAIL)" };
+  try {
+    await env.AVISO_EMAIL.send({ from: env.AVISO_EMAIL_DE || "crm@lancamentobarra.com.br", to: env.AVISO_EMAIL_PARA || "jansenbodas@gmail.com", subject: assunto, html, text: texto });
+    return { ok: true };
+  } catch (err) { return { ok: false, motivo: err.message }; }
+}
+const escH = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+export async function avisosAniversario(env, { forcar = false } = {}) {
+  const db = env.DB;
+  await ensure(db);
+  await db.prepare("CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT, atualizado_em INTEGER)").run();
+  const hoje = hojeSP();
+  const lista = (await aniversariantes(db, 0)).filter((a) => a.hoje && a.status !== "distratada");
+  try {
+    const { results: emps } = await db.prepare("SELECT slug, nome FROM empreendimentos").all();
+    const nomes = Object.fromEntries(emps.map((e) => [e.slug, e.nome]));
+    lista.forEach((a) => { if (a.empreendimento && nomes[a.empreendimento]) a.empreendimento = nomes[a.empreendimento]; });
+  } catch {}
+  const relatorio = { hoje, aniversariantes: lista.length, whatsapp: [], email: null };
+  const novos = [];
+  for (const a of lista) {
+    const chave = `aniv_aviso_${hoje}_${a.id}`;
+    if (!forcar && await db.prepare("SELECT 1 FROM config WHERE chave = ?").bind(chave).first()) continue;
+    novos.push(a);
+    const c = CORRETORES[a.corretor];
+    const texto = `🎂 Hoje é aniversário de ${a.nome}${a.idade ? ` (${a.idade} anos)` : ""}, cliente${a.empreendimento ? ` do ${a.empreendimento}` : ""}.\n` +
+      (a.telefone ? `Mande os parabéns: ${waLink(a.telefone, msgCliente(a))}` : "Sem telefone cadastrado.");
+    const r = await whatsapp(env, a.corretor, texto);
+    relatorio.whatsapp.push({ cliente: a.nome, corretor: c ? c.nome : "sem corretor definido", ...r });
+    await db.prepare("INSERT INTO config (chave, valor, atualizado_em) VALUES (?, ?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em")
+      .bind(chave, JSON.stringify(r), Date.now()).run();
+  }
+  if (novos.length) {
+    const linhas = novos.map((a) => {
+      const c = CORRETORES[a.corretor];
+      return { a, c, link: a.telefone ? waLink(a.telefone, msgCliente(a)) : null };
+    });
+    const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222"><h2 style="color:#123d24">🎂 Aniversário de cliente hoje</h2>` +
+      linhas.map(({ a, c, link }) => `<p style="margin:0 0 14px"><b>${escH(a.nome)}</b>${a.idade ? ` (${a.idade} anos)` : ""}<br>` +
+        `Empreendimento: ${escH(a.empreendimento || "—")} · Corretor(a): ${escH(c ? c.nome : "não definido")}<br>` +
+        `Telefone: ${escH(a.telefone || "—")}${a.email ? ` · E-mail: ${escH(a.email)}` : ""}<br>` +
+        (link ? `<a href="${link}" style="display:inline-block;margin-top:6px;background:#25d366;color:#053b1f;padding:8px 14px;border-radius:20px;text-decoration:none;font-weight:bold">Mandar parabéns no WhatsApp</a>` : "") + `</p>`).join("") +
+      `<p style="color:#666;font-size:13px">Enviado pelo CRM · <a href="https://crm.lancamentobarra.com.br/vendas">abrir Negócios fechados</a></p></div>`;
+    const texto = linhas.map(({ a, c, link }) => `${a.nome}${a.idade ? ` (${a.idade} anos)` : ""} · ${a.empreendimento || "—"} · corretor(a): ${c ? c.nome : "não definido"} · ${a.telefone || "sem telefone"}${link ? `\n${link}` : ""}`).join("\n\n");
+    relatorio.email = await email(env, `🎂 Aniversário hoje: ${novos.map((a) => primeiro(a.nome)).join(", ")}`, html, texto);
+  }
+  return relatorio;
+}
+
+export async function testarAvisos(env) {
+  const out = { email: null, whatsapp: {} };
+  out.email = await email(env, "Teste do CRM: avisos de aniversário", "<p>Se você recebeu este e-mail, os avisos de aniversário do CRM estão funcionando. ✅</p>", "Se você recebeu este e-mail, os avisos de aniversário do CRM estão funcionando.");
+  for (const id of Object.keys(CORRETORES)) out.whatsapp[CORRETORES[id].nome] = await whatsapp(env, id, "✅ Teste do CRM: os avisos de aniversário de clientes vão chegar aqui.");
+  return out;
 }

@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Negócios fechados · CRM</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%231d7a3e%22/%3E%3Ctext x=%2232%22 y=%2243%22 font-size=%2232%22 text-anchor=%22middle%22 fill=%22white%22 font-family=%22Arial%22%3ER$%3C/text%3E%3C/svg%3E">
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#2a1a12;--ink2:#6a5444;--brown:#3b1f14;--sand:#f5f0e9;--stone:#e9e1d6;--line:rgba(42,26,18,.12);--orange:#d2601a;--orange-d:#b24f12;--green:#1d7a3e;--red:#b3261e;--gold:#b7791f}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;font-family:"Jost",system-ui,sans-serif;color:var(--ink);background:var(--sand);font-size:14.5px;display:flex;flex-direction:column}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}
+header{background:#123d24;color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.brand{font-weight:500;letter-spacing:.06em;font-size:17px}.brand small{font-weight:300;letter-spacing:0;opacity:.75;font-size:14px;margin-left:6px}
+.sp{flex:1}
+.btn{border:0;border-radius:999px;padding:9px 16px;font-weight:600;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap}
+.btn-o{background:var(--orange);color:#fff}.btn-o:hover{background:var(--orange-d)}
+.btn-g{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.28)}
+.btn-l{background:#fff;border:1px solid var(--line);color:var(--ink)}.btn-l:hover{border-color:var(--orange)}
+.btn-wa{background:#25d366;color:#053b1f}
+.btn-del{background:none;border:0;color:var(--red);padding:9px 6px;font-weight:500}
+.bday{background:#fff7e0;border-bottom:1px solid #f0d58a;padding:10px 18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.bday b{color:#7a4f00}.bday .pill{background:#fff;border:1px solid #f0d58a;border-radius:999px;padding:5px 6px 5px 12px;display:inline-flex;gap:8px;align-items:center}
+.bday .pill a{font-size:12.5px;padding:5px 10px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:12px 18px;background:#fff;border-bottom:1px solid var(--line)}
+.toolbar input,.toolbar select{padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:#fff}
+.toolbar input[type=search]{min-width:220px;flex:1;max-width:380px}
+.seg{display:inline-flex;background:var(--stone);border-radius:999px;padding:3px}
+.seg button{border:0;background:none;padding:7px 14px;border-radius:999px;font-weight:500;color:var(--ink2)}.seg button.on{background:#123d24;color:#fff}
+.kpis{display:flex;gap:10px;flex-wrap:wrap;padding:12px 18px 0}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:140px}
+.kpi b{display:block;font-size:21px;font-weight:500;color:#123d24;font-variant-numeric:tabular-nums}.kpi span{font-size:12.5px;color:var(--ink2)}
+main{flex:1;min-height:0;display:flex;flex-direction:column}
+.board{flex:1;min-height:0;display:flex;gap:12px;overflow-x:auto;padding:14px 18px 18px;align-items:flex-start}
+.col{flex:0 0 250px;background:var(--stone);border-radius:14px;display:flex;flex-direction:column;max-height:100%}
+.col-h{padding:12px 12px 8px;border-top:4px solid var(--c,#999);border-radius:14px 14px 0 0;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.col-h b{font-size:14.5px;text-transform:capitalize}.col-h .sum{margin-left:auto;font-weight:600;color:#123d24;font-variant-numeric:tabular-nums}
+.col-h .rec{width:100%;font-size:12px;color:var(--ink2)}
+.cards{padding:0 10px 12px;overflow-y:auto;display:grid;gap:8px}
+.card{background:#fff;border-radius:10px;padding:9px 11px;border:1px solid var(--line);cursor:pointer}
+.card:hover{border-color:var(--orange)}.card.pago{opacity:.62}
+.card .nm{font-weight:600}.card .meta{font-size:12.5px;color:var(--ink2)}
+.card .vl{display:flex;justify-content:space-between;align-items:center;margin-top:4px;font-variant-numeric:tabular-nums}
+.card .vl b{font-size:16px;color:#123d24}
+.tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--stone)}
+.tag.ok{background:#e4f4e8;color:var(--green)}.tag.atr{background:#fde2e0;color:var(--red)}
+.list{flex:1;overflow:auto;padding:14px 18px}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;font-size:14px}
+th{font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);text-align:left;padding:9px 10px;background:#faf7f2}
+td{padding:9px 10px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+tr[data-id]{cursor:pointer}tr[data-id]:hover td{background:#fbf8f4}
+.num{text-align:right}
+.empty{padding:40px;text-align:center;color:var(--ink2)}
+.ov{position:fixed;inset:0;background:rgba(20,10,5,.4);z-index:20}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:#fff;z-index:21;display:flex;flex-direction:column;box-shadow:-20px 0 60px rgba(0,0,0,.2)}
+.dh{padding:16px 18px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:flex-start}
+.dh h2{margin:0;font-size:20px;font-weight:500}.dh small{color:var(--ink2)}
+.x{margin-left:auto;border:0;background:none;font-size:26px;line-height:1;color:var(--ink2)}
+.db{flex:1;overflow:auto;padding:14px 18px;display:grid;gap:14px;align-content:start}
+.sec{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink2);margin-top:4px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.f{display:flex;flex-direction:column;gap:4px}.f.full{grid-column:1/-1}
+.f span{font-size:12.5px;color:var(--ink2)}
+.f input,.f select,.f textarea{padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.f textarea{min-height:70px;resize:vertical}
+.parc{display:grid;gap:6px}
+.prow{display:grid;grid-template-columns:auto 1fr auto auto auto;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:7px 10px}
+.prow input[type=checkbox]{width:18px;height:18px}
+.prow .pm{font-weight:500;text-transform:capitalize}.prow .pd{font-size:12.5px;color:var(--ink2)}
+.prow .pv{font-weight:600;font-variant-numeric:tabular-nums}
+.prow button{border:0;background:none;color:var(--red);font-size:18px;line-height:1}
+.addp{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end}
+.addp input{padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+.calc{font-size:13px;color:var(--ink2)}
+.df{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#123d24;color:#fff;padding:10px 18px;border-radius:999px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:40}.toast.on{opacity:1}
+dialog{border:0;border-radius:16px;padding:20px;width:min(520px,94vw);box-shadow:0 30px 80px rgba(0,0,0,.3)}dialog::backdrop{background:rgba(20,10,5,.45)}
+dialog h3{margin:0 0 12px;font-weight:500}
+.priv{font-size:12.5px;color:var(--ink2);padding:0 18px}
+@media(max-width:700px){.grid{grid-template-columns:1fr}.board{padding:12px}.col{flex-basis:84vw}header{padding:10px 12px}.toolbar{padding:10px 12px}.kpis{padding:10px 12px 0}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">NEGÓCIOS FECHADOS<small>vendas, comissões e recebimentos</small></div>
+  <span class="sp"></span>
+  <a class="btn btn-g" href="/">← CRM de leads</a>
+  <a class="btn btn-g" id="csv" href="#">Exportar CSV</a>
+  <button class="btn btn-o" id="novo">+ Venda manual</button>
+</header>
+<div class="bday" id="bday" hidden></div>
+<div class="toolbar">
+  <div class="seg"><button class="on" data-view="mes">Previsão por mês</button><button data-view="lista">Vendas</button></div>
+  <input type="search" id="q" placeholder="Buscar cliente, e-mail, telefone ou unidade">
+  <select id="fEmp"><option value="">Todos os empreendimentos</option></select>
+  <select id="fSt"><option value="ativa">Vendas ativas</option><option value="">Todas</option><option value="distratada">Distratadas</option></select>
+</div>
+<div class="kpis" id="kpis"></div>
+<p class="priv">🔒 Valores de venda, comissão e recebimentos ficam só aqui: não são enviados ao Google nem à Meta.</p>
+<main>
+  <div class="board" id="board"></div>
+  <div class="list" id="list" hidden></div>
+</main>
+<div class="ov" id="ov" hidden></div>
+<aside class="drawer" id="drawer" hidden></aside>
+<dialog id="dlgNovo">
+  <h3>Venda manual</h3>
+  <form id="fNovo" class="grid">
+    <label class="f full"><span>Nome do cliente *</span><input name="nome" required></label>
+    <label class="f"><span>Telefone</span><input name="telefone" inputmode="tel"></label>
+    <label class="f"><span>E-mail</span><input name="email" type="email"></label>
+    <label class="f"><span>Empreendimento</span><input name="empreendimento" list="dlEmp"></label>
+    <label class="f"><span>Data da venda</span><input name="data_venda" type="date"></label>
+    <p class="calc f full" id="novoErr" style="color:var(--red)"></p>
+    <div class="f full" style="flex-direction:row;justify-content:flex-end;gap:8px"><button type="button" class="btn btn-l" id="novoCancel">Cancelar</button><button class="btn btn-o">Criar venda</button></div>
+  </form>
+</dialog>
+<datalist id="dlEmp"></datalist>
+<div class="toast" id="toast"></div>
+<script>
+(function(){"use strict";
+var $=function(s,c){return(c||document).querySelector(s)},$$=function(s,c){return Array.prototype.slice.call((c||document).querySelectorAll(s))};
+var vendas=[],aniv=[],hoje="",view="mes",cur=null,EMPN={};
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function toast(t){var e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(function(){e.classList.remove("on")},2200)}
+function api(p,o){o=o||{};if(o.body&&typeof o.body!=="string"){o.body=JSON.stringify(o.body);o.headers={"content-type":"application/json"}}
+  return fetch(p,Object.assign({cache:"no-store"},o)).then(function(r){return r.json().then(function(d){if(!r.ok||d.ok===false)throw new Error(d.error||("Erro "+r.status));return d})})}
+function rs(v){return v==null||v===""?"—":"R$ "+Number(v).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})}
+function money(v){if(v===""||v==null)return null;var n=Number(String(v).replace(/[^\d,.-]/g,"").replace(/\./g,"").replace(",","."));return isNaN(n)?null:n}
+function fmtIn(v){return v==null?"":Number(v).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})}
+var MESES=["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+function nomeMes(m){var p=m.split("-");return MESES[Number(p[1])-1]+" "+p[0]}
+function dt(s){if(!s)return"";var p=s.slice(0,10).split("-");return p[2]+"/"+p[1]+"/"+p[0]}
+function addMes(m,n){var p=m.split("-").map(Number),y=p[0],mo=p[1]+n;while(mo>12){mo-=12;y++}while(mo<1){mo+=12;y--}return y+"-"+String(mo).padStart(2,"0")}
+function fmtTel(t){var d=String(t||"").replace(/\D/g,"");if(d.length===13&&d.indexOf("55")===0)d=d.slice(2);if(d.length===11)return"("+d.slice(0,2)+") "+d.slice(2,7)+"-"+d.slice(7);if(d.length===10)return"("+d.slice(0,2)+") "+d.slice(2,6)+"-"+d.slice(6);return t||""}
+function wa(t,msg){var d=String(t||"").replace(/\D/g,"");if(d.length<=11)d="55"+d;return"https://wa.me/"+d+"?text="+encodeURIComponent(msg)}
+function empNome(s){return EMPN[s]||s||"—"}
+function filtradas(){var q=$("#q").value.trim().toLowerCase(),fe=$("#fEmp").value,fs=$("#fSt").value;
+  return vendas.filter(function(v){if(fe&&v.empreendimento!==fe)return false;if(fs&&v.status!==fs)return false;
+    return!q||[v.nome,v.email,v.telefone,v.unidade,v.cpf].join(" ").toLowerCase().indexOf(q)>-1})}
+
+/* ---------- Aniversários ---------- */
+function msgAniv(a){return"Olá, "+String(a.nome||"").split(" ")[0]+"! Feliz aniversário! 🎉 Desejo um novo ano cheio de saúde, alegrias e conquistas. Um grande abraço!"}
+function bday(){var b=$("#bday");var hj=aniv.filter(function(a){return a.hoje}),prox=aniv.filter(function(a){return!a.hoje}).slice(0,6);
+  if(!hj.length&&!prox.length){b.hidden=true;return}
+  b.hidden=false;b.innerHTML=(hj.length?'<b>🎂 Aniversário hoje:</b> '+hj.map(function(a){return'<span class="pill">'+esc(a.nome)+(a.idade?" ("+a.idade+" anos)":"")+(a.telefone?'<a class="btn btn-wa" target="_blank" rel="noopener" href="'+esc(wa(a.telefone,msgAniv(a)))+'">Mandar parabéns</a>':'')+'</span>'}).join(" "):'')+
+    (prox.length?'<span style="margin-left:'+(hj.length?"8px":"0")+'"><b>Próximos:</b> '+prox.map(function(a){return esc(a.nome.split(" ")[0])+" ("+dt(a.proximo).slice(0,5)+")"}).join(" · ")+'</span>':'');
+  if(hj.length)document.title="🎂 "+hj.length+" aniversário(s) · Negócios fechados"}
+
+/* ---------- KPIs ---------- */
+function kpis(L){var vgv=0,com=0,rec=0,arec=0,mesAtual=hoje.slice(0,7),noMes=0,atr=0;
+  L.forEach(function(v){if(v.status==="ativa"){vgv+=Number(v.valor_venda)||0;com+=Number(v.valor_comissao)||0}
+    (v.parcelas||[]).forEach(function(p){if(p.pago)rec+=p.valor;else{arec+=p.valor;if(p.mes===mesAtual)noMes+=p.valor;if(p.mes<mesAtual)atr+=p.valor}})});
+  $("#kpis").innerHTML=[["Vendas",L.filter(function(v){return v.status==="ativa"}).length],["Valor vendido (VGV)",rs(vgv)],["Comissão total",rs(com)],["Já recebido",rs(rec)],["A receber",rs(arec)],["Previsto neste mês",rs(noMes)],["Atrasado",rs(atr)]]
+    .map(function(k){return'<div class="kpi"><b>'+k[1]+'</b><span>'+k[0]+'</span></div>'}).join("")}
+
+/* ---------- Previsão por mês ---------- */
+function board(L){var mesAtual=hoje.slice(0,7),cols={},ids={};L.forEach(function(v){ids[v.id]=v});
+  var ps=[];L.forEach(function(v){(v.parcelas||[]).forEach(function(p){ps.push(p)})});
+  var maxMes=ps.reduce(function(m,p){return p.mes>m?p.mes:m},addMes(mesAtual,5));
+  var meses=[];for(var m=mesAtual;m<=maxMes&&meses.length<36;m=addMes(m,1))meses.push(m);
+  var atras=ps.filter(function(p){return p.mes<mesAtual&&!p.pago}),recAnt=ps.filter(function(p){return p.mes<mesAtual&&p.pago});
+  function card(p){var v=ids[p.venda_id]||{},a=!p.pago&&p.mes<mesAtual;
+    return'<div class="card'+(p.pago?" pago":"")+'" data-v="'+p.venda_id+'"><div class="nm">'+esc(v.nome)+'</div><div class="meta">'+esc(empNome(v.empreendimento))+(v.unidade?" · un. "+esc(v.unidade):"")+(p.descricao?" · "+esc(p.descricao):"")+'</div><div class="vl"><b>'+rs(p.valor)+'</b>'+(p.pago?'<span class="tag ok">Recebido</span>':a?'<span class="tag atr">'+esc(nomeMes(p.mes))+'</span>':'<span class="tag">Previsto</span>')+'</div></div>'}
+  function col(t,c,lista,extra){var tot=lista.reduce(function(s,p){return s+p.valor},0),pg=lista.filter(function(p){return p.pago}).reduce(function(s,p){return s+p.valor},0);
+    return'<section class="col" style="--c:'+c+'"><div class="col-h"><b>'+t+'</b><span class="sum">'+rs(tot)+'</span>'+(lista.length?'<span class="rec">'+lista.length+' parcela(s)'+(pg?' · recebido '+rs(pg):'')+(extra||"")+'</span>':'')+'</div><div class="cards">'+lista.map(card).join("")+'</div></section>'}
+  var h="";if(atras.length)h+=col("Atrasadas","#b3261e",atras);
+  meses.forEach(function(m,i){h+=col(nomeMes(m),i===0?"#d2601a":"#1d7a3e",ps.filter(function(p){return p.mes===m}))});
+  if(recAnt.length)h+=col("Recebidas (meses anteriores)","#8a8178",recAnt);
+  $("#board").innerHTML=ps.length||L.length?h:'<div class="empty">Nenhuma venda ainda. Quando um lead for para “Venda fechada” no CRM de leads, ele aparece aqui.</div>';
+  if(L.length&&!ps.length)$("#board").insertAdjacentHTML("afterbegin",'<div class="empty" style="align-self:center;max-width:320px">Abra uma venda (aba “Vendas”) e lance as parcelas da comissão para ver a previsão por mês.</div>')}
+
+/* ---------- Lista de vendas ---------- */
+function lista(L){$("#list").innerHTML=L.length?'<table><thead><tr><th>Data</th><th>Cliente</th><th>Empreendimento</th><th class="num">Venda</th><th class="num">Comissão</th><th class="num">Recebido</th><th class="num">A receber</th><th>Aniversário</th><th>Situação</th></tr></thead><tbody>'+
+  L.map(function(v){var rec=0,ar=0;(v.parcelas||[]).forEach(function(p){if(p.pago)rec+=p.valor;else ar+=p.valor});
+    return'<tr data-id="'+v.id+'"><td>'+dt(v.data_venda)+'</td><td><b>'+esc(v.nome)+'</b><div class="calc">'+esc(fmtTel(v.telefone))+(v.email?" · "+esc(v.email):"")+'</div></td><td>'+esc(empNome(v.empreendimento))+(v.unidade?'<div class="calc">un. '+esc(v.unidade)+'</div>':'')+'</td><td class="num">'+rs(v.valor_venda)+'</td><td class="num">'+rs(v.valor_comissao)+(v.comissao_pct?'<div class="calc">'+String(v.comissao_pct).replace(".",",")+'%</div>':'')+'</td><td class="num">'+rs(rec)+'</td><td class="num">'+rs(ar)+'</td><td>'+(v.aniversario?dt(v.aniversario.replace(/^--/,"0000-")).slice(0,5):'<span class="calc">—</span>')+'</td><td>'+(v.status==="ativa"?'<span class="tag ok">Ativa</span>':'<span class="tag atr">Distratada</span>')+'</td></tr>'}).join("")+'</tbody></table>'
+  :'<div class="empty">Nenhuma venda encontrada.</div>'}
+
+function render(){var L=filtradas();kpis(L);if(view==="mes")board(L);else lista(L);
+  var e=$("#fEmp").value;$("#csv").href="data:text/csv;charset=utf-8,"+encodeURIComponent(csv(L))}
+function csv(L){var cols=["id","data_venda","nome","telefone","email","aniversario","cpf","empreendimento","unidade","valor_venda","comissao_pct","valor_comissao","status"];
+  var q=function(v){return'"'+String(v==null?"":v).replace(/"/g,'""')+'"'};
+  var rows=[cols.concat(["parcelas"]).join(";")].concat(L.map(function(v){return cols.map(function(c){return q(v[c])}).concat([q((v.parcelas||[]).map(function(p){return p.mes+" "+fmtIn(p.valor)+(p.pago?" (recebido)":"")}).join(" | "))]).join(";")}));
+  return"﻿"+rows.join("\r\n")}
+function load(){return Promise.all([api("/api/vendas"),api("/api/empreendimentos").catch(function(){return{empreendimentos:[]}})]).then(function(r){
+  vendas=r[0].vendas;aniv=r[0].aniversarios||[];hoje=r[0].hoje;EMPN={};(r[1].empreendimentos||[]).forEach(function(e){EMPN[e.slug]=e.nome});
+  var fe=$("#fEmp"),c=fe.value,us={};vendas.forEach(function(v){if(v.empreendimento)us[v.empreendimento]=1});
+  fe.innerHTML='<option value="">Todos os empreendimentos</option>'+Object.keys(us).map(function(s){return'<option value="'+esc(s)+'"'+(s===c?" selected":"")+'>'+esc(empNome(s))+'</option>'}).join("");
+  $("#dlEmp").innerHTML=Object.keys(EMPN).map(function(s){return'<option value="'+esc(s)+'">'+esc(EMPN[s])+'</option>'}).join("");
+  bday();render();if(cur){var n=vendas.find(function(v){return v.id===cur.id});if(n){cur=n;drawer()}}}).catch(function(e){toast(e.message)})}
+
+/* ---------- Ficha da venda ---------- */
+function openV(id){cur=vendas.find(function(v){return v.id===Number(id)});if(!cur)return;$("#ov").hidden=false;$("#drawer").hidden=false;drawer()}
+function closeV(){cur=null;$("#ov").hidden=true;$("#drawer").hidden=true}
+function drawer(){var v=cur,ps=v.parcelas||[],tot=ps.reduce(function(s,p){return s+p.valor},0),rec=ps.filter(function(p){return p.pago}).reduce(function(s,p){return s+p.valor},0);
+  var mesIni=addMes(hoje.slice(0,7),1);
+  $("#drawer").innerHTML='<div class="dh"><div><h2>'+esc(v.nome)+'</h2><small>Venda #'+v.id+(v.lead_id?' · <a href="/?lead='+v.lead_id+'">lead #'+v.lead_id+' no CRM</a>':' · cadastrada à mão')+'</small></div><button class="x" id="dX" aria-label="Fechar">×</button></div>'+
+  '<div class="db"><form id="fV" class="grid">'+
+   '<div class="sec f full">Cliente</div>'+
+   '<label class="f full"><span>Nome</span><input name="nome" value="'+esc(v.nome)+'"></label>'+
+   '<label class="f"><span>Telefone</span><input name="telefone" value="'+esc(v.telefone||"")+'"></label>'+
+   '<label class="f"><span>E-mail</span><input name="email" type="email" value="'+esc(v.email||"")+'"></label>'+
+   '<label class="f"><span>Data de aniversário</span><input name="aniversario" type="date" value="'+esc(/^\d{4}/.test(v.aniversario||"")?v.aniversario:"")+'"></label>'+
+   '<label class="f"><span>CPF</span><input name="cpf" value="'+esc(v.cpf||"")+'"></label>'+
+   '<label class="f full"><span>Endereço</span><input name="endereco" value="'+esc(v.endereco||"")+'"></label>'+
+   '<div class="sec f full">Venda</div>'+
+   '<label class="f"><span>Empreendimento</span><input name="empreendimento" list="dlEmp" value="'+esc(v.empreendimento||"")+'"></label>'+
+   '<label class="f"><span>Unidade</span><input name="unidade" value="'+esc(v.unidade||"")+'"></label>'+
+   '<label class="f"><span>Data da venda</span><input name="data_venda" type="date" value="'+esc(v.data_venda||"")+'"></label>'+
+   '<label class="f"><span>Situação</span><select name="status"><option value="ativa"'+(v.status==="ativa"?" selected":"")+'>Ativa</option><option value="distratada"'+(v.status==="distratada"?" selected":"")+'>Distratada</option></select></label>'+
+   '<label class="f"><span>Valor da venda</span><input name="valor_venda" inputmode="decimal" placeholder="R$" value="'+esc(fmtIn(v.valor_venda))+'"></label>'+
+   '<label class="f"><span>Comissão (%)</span><input name="comissao_pct" inputmode="decimal" placeholder="%" value="'+esc(v.comissao_pct==null?"":String(v.comissao_pct).replace(".",","))+'"></label>'+
+   '<label class="f full"><span>Valor da comissão</span><input name="valor_comissao" inputmode="decimal" placeholder="R$ (ou deixe em branco para calcular pelo %)" value="'+esc(fmtIn(v.valor_comissao))+'"></label>'+
+   '<p class="calc f full" id="vCalc"></p>'+
+   '<label class="f full"><span>Observações</span><textarea name="observacoes">'+esc(v.observacoes||"")+'</textarea></label>'+
+  '</form>'+
+  '<div class="sec">Previsão de recebimento</div>'+
+  '<div class="calc">'+(ps.length?ps.length+" parcela(s) · total "+rs(tot)+" · recebido "+rs(rec)+" · falta "+rs(tot-rec)+(v.valor_comissao&&Math.abs(tot-v.valor_comissao)>0.009?' · <b style="color:var(--red)">diferente da comissão ('+rs(v.valor_comissao)+')</b>':""):"Nenhuma parcela lançada.")+'</div>'+
+  '<div class="parc">'+ps.map(function(p){return'<div class="prow"><input type="checkbox" data-pago="'+p.id+'"'+(p.pago?" checked":"")+' title="Marcar como recebido"><div><div class="pm">'+esc(nomeMes(p.mes))+'</div><div class="pd">'+esc(p.descricao||"")+(p.pago?" · recebido em "+dt(p.pago_em):"")+'</div></div><span class="pv">'+rs(p.valor)+'</span><input type="month" data-mes="'+p.id+'" value="'+p.mes+'" title="Mudar o mês" style="width:130px;padding:5px;border:1px solid var(--line);border-radius:8px"><button data-delp="'+p.id+'" title="Excluir parcela">×</button></div>'}).join("")+'</div>'+
+  '<div class="sec" style="margin-top:6px">Lançar parcelas</div>'+
+  '<div class="addp"><label class="f"><span>Mês previsto</span><input type="month" id="pMes" value="'+mesIni+'"></label><label class="f"><span>Valor</span><input id="pVal" inputmode="decimal" placeholder="R$"></label><button class="btn btn-l" id="pAdd">Adicionar</button></div>'+
+  '<div class="addp"><label class="f"><span>Dividir a comissão em</span><input id="pVezes" type="number" min="1" max="120" value="1"></label><label class="f"><span>a partir de</span><input type="month" id="pIni" value="'+mesIni+'"></label><button class="btn btn-l" id="pDiv" title="Divide o valor da comissão em parcelas mensais">Dividir</button></div>'+
+  '</div><div class="df"><button class="btn-del" id="vDel">Excluir venda</button><span class="sp"></span>'+(v.telefone?'<a class="btn btn-wa" target="_blank" rel="noopener" href="'+esc(wa(v.telefone,"Olá, "+String(v.nome).split(" ")[0]+"!"))+'">WhatsApp</a>':'')+'<button class="btn btn-o" id="vSave">Salvar</button></div>';
+  calc()}
+function calc(){var f=$("#fV");if(!f)return;var vv=money(f.valor_venda.value),pc=money(f.comissao_pct.value),vc=money(f.valor_comissao.value);
+  $("#vCalc").textContent=vv&&pc&&!vc?"Comissão calculada: "+rs(Math.round(vv*pc)/100):vv&&vc?"Comissão = "+(Math.round(vc/vv*10000)/100).toLocaleString("pt-BR")+"% da venda":""}
+$("#drawer").addEventListener("input",function(e){if(e.target.closest("#fV"))calc()});
+function salvo(d,msg){var i=vendas.findIndex(function(x){return x.id===d.venda.id});if(i>-1)vendas[i]=d.venda;cur=d.venda;render();drawer();if(msg)toast(msg)}
+$("#drawer").addEventListener("change",function(e){var t=e.target;
+  if(t.dataset.pago)api("/api/vendas/parcelas/"+t.dataset.pago,{method:"PATCH",body:{pago:t.checked}}).then(function(d){salvo(d,t.checked?"Parcela marcada como recebida":"Parcela voltou para prevista")}).catch(function(err){toast(err.message)});
+  if(t.dataset.mes&&t.value)api("/api/vendas/parcelas/"+t.dataset.mes,{method:"PATCH",body:{mes:t.value}}).then(function(d){salvo(d,"Mês da parcela alterado")}).catch(function(err){toast(err.message)})});
+$("#drawer").addEventListener("click",function(e){var b=e.target.closest("button");if(!b)return;
+  if(b.id==="dX")return closeV();
+  if(b.dataset.delp){if(confirm("Excluir esta parcela?"))api("/api/vendas/parcelas/"+b.dataset.delp,{method:"DELETE"}).then(function(d){salvo(d,"Parcela excluída")}).catch(function(err){toast(err.message)});return}
+  if(b.id==="vSave"){var f=$("#fV"),body={};$$("input,select,textarea",f).forEach(function(i){body[i.name]=i.value});
+    api("/api/vendas/"+cur.id,{method:"PATCH",body:body}).then(function(d){salvo(d,"Venda salva");load()}).catch(function(err){toast(err.message)});return}
+  if(b.id==="pAdd"){api("/api/vendas/"+cur.id+"/parcelas",{method:"POST",body:{mes:$("#pMes").value,valor:$("#pVal").value}}).then(function(d){salvo(d,"Parcela lançada")}).catch(function(err){toast(err.message)});return}
+  if(b.id==="pDiv"){var f2=$("#fV"),total=money(f2.valor_comissao.value)||(money(f2.valor_venda.value)&&money(f2.comissao_pct.value)?Math.round(money(f2.valor_venda.value)*money(f2.comissao_pct.value))/100:null);
+    if(!total){toast("Preencha o valor da comissão (ou venda e %) e salve antes de dividir.");return}
+    api("/api/vendas/"+cur.id+"/parcelas",{method:"POST",body:{total:total,vezes:$("#pVezes").value,primeiro_mes:$("#pIni").value}}).then(function(d){salvo(d,"Parcelas lançadas")}).catch(function(err){toast(err.message)});return}
+  if(b.id==="vDel"&&confirm("Excluir esta venda e as parcelas? O lead continua no CRM de leads.")){api("/api/vendas/"+cur.id,{method:"DELETE"}).then(function(){vendas=vendas.filter(function(x){return x.id!==cur.id});closeV();render();toast("Venda excluída")}).catch(function(err){toast(err.message)})}});
+$("#ov").onclick=closeV;document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!$("#drawer").hidden)closeV()});
+$("#board").addEventListener("click",function(e){var c=e.target.closest(".card");if(c)openV(c.dataset.v)});
+$("#list").addEventListener("click",function(e){var r=e.target.closest("tr[data-id]");if(r)openV(r.dataset.id)});
+$$(".seg button").forEach(function(b){b.onclick=function(){$$(".seg button").forEach(function(x){x.classList.toggle("on",x===b)});view=b.dataset.view;$("#board").hidden=view!=="mes";$("#list").hidden=view!=="lista";render()}});
+var tq;$("#q").addEventListener("input",function(){clearTimeout(tq);tq=setTimeout(render,200)});["#fEmp","#fSt"].forEach(function(s){$(s).onchange=render});
+$("#novo").onclick=function(){$("#fNovo").reset();$("#novoErr").textContent="";$("#dlgNovo").showModal()};$("#novoCancel").onclick=function(){$("#dlgNovo").close()};
+$("#fNovo").addEventListener("submit",function(e){e.preventDefault();var f=e.target,body={};$$("input",f).forEach(function(i){body[i.name]=i.value});
+  api("/api/vendas",{method:"POST",body:body}).then(function(d){$("#dlgNovo").close();vendas.unshift(d.venda);render();openV(d.venda.id);toast("Venda criada")}).catch(function(err){$("#novoErr").textContent=err.message})});
+load();var q0=new URLSearchParams(location.search).get("venda");if(q0)setTimeout(function(){openV(q0)},800);
+setInterval(function(){if($("#drawer").hidden&&!$("#dlgNovo").open)load()},120000);
+})();
+</script>
+</body>
+</html>

@@ -6,6 +6,8 @@
 // - /api/imovometro       relatório do Imovômetro do portal: entrada, mensal, renda, idade (com login)
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
+import VENDAS_HTML from "./vendas.html";
+import { handleVendas, copiarParaVendas, aniversariantes } from "./vendas.js";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
 import { metaAdsEnabled, relatorioMeta, analiseMeta, listarSugestoesMeta, criarSugestaoMeta, aplicarSugestaoMeta, recusarSugestaoMeta } from "./metaads.js";
 import { listarSugestoes, criarSugestao, aplicarSugestao, recusarSugestao } from "./sugestoes.js";
@@ -165,7 +167,7 @@ function googleInBackground(env, ctx, leadId, stage) {
       const lead = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(leadId).first();
       if (!lead) return;
       const r = await enviarEtapaGoogle(env, lead, STAGE_EVENT[stage], {
-        valor: (stage === "proposta" || stage === "venda") ? lead.valor : null
+        valor: null // valores de proposta/venda ficam só no CRM (não vão ao Google)
       });
       if (r.ok) await logActivity(env.DB, leadId, "google", `Google Ads: ${r.nome} enviado`);
       else if (r.error) await logActivity(env.DB, leadId, "google", `Google Ads: falha ao enviar ${r.nome} (${r.error})`);
@@ -212,7 +214,7 @@ async function googleReenviar(url, env) {
       if (!quando[st]) continue;
       const nome = STAGE_EVENT[st];
       if (jaFoi.has(nome)) { resumo.ja_enviadas++; continue; }
-      const r = await enviarEtapaGoogle(env, lead, nome, { quando: quando[st], valor: (st === "proposta" || st === "venda") ? lead.valor : null });
+      const r = await enviarEtapaGoogle(env, lead, nome, { quando: quando[st], valor: null });
       if (r.ok) { resumo.enviadas++; await logActivity(env.DB, lead.id, "google", `Google Ads: ${nome} enviado`); }
       else if (r.error) { resumo.falhas++; await logActivity(env.DB, lead.id, "google", `Google Ads: falha ao enviar ${nome} (${r.error})`); }
       else resumo.puladas++;
@@ -476,7 +478,7 @@ async function googleOfflineCsv(env, emp) {
     for (const a of ativ) {
       const st = labelToStage[String(a.texto).split("→").pop().trim()];
       if (!st || st === "novo") continue;
-      const comValor = (st === "proposta" || st === "venda") && l.valor;
+      const comValor = false; // valores de proposta/venda ficam só no CRM
       rows.push([l.gclid, STAGE_EVENT[st], horaBrasilia(a.created_at), comValor ? String(l.valor) : "", comValor ? "BRL" : ""]);
     }
   }
@@ -558,6 +560,7 @@ async function updateLead(id, request, env, ctx) {
     sets.push("updated_at = ?"); vals.push(now());
     await env.DB.prepare(`UPDATE leads SET ${sets.join(", ")} WHERE id = ?`).bind(...vals, id).run();
   }
+  if (mudouEtapa && b.stage === "venda") await copiarParaVendas(env.DB, id);
   if (mudouEtapa) {
     metaInBackground(env, ctx, id, (menv, lead) => metaStage(menv, lead));
     googleInBackground(env, ctx, id, b.stage);
@@ -614,6 +617,7 @@ async function setStage(env, ctx, lead, stage, extra = {}) {
   await env.DB.prepare(`UPDATE leads SET ${sets.join(", ")} WHERE id = ?`).bind(...vals, lead.id).run();
   if (stage !== lead.stage) {
     await logActivity(env.DB, lead.id, "etapa", `${STAGE_LABEL[lead.stage] || lead.stage} → ${STAGE_LABEL[stage]}`);
+    if (stage === "venda") await copiarParaVendas(env.DB, lead.id);
     metaInBackground(env, ctx, lead.id, (menv, l) => metaStage(menv, l));
     googleInBackground(env, ctx, lead.id, stage);
   }
@@ -885,6 +889,7 @@ async function handleApi(request, env, url, ctx) {
   if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
   if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
   if (parts[0] === "meta") return handleMeta(parts, m, request, env, url);
+  if (parts[0] === "vendas") return handleVendas(parts, m, request, env, readBody, json);
   if (parts[0] === "google" && parts[1] === "sugestoes") {
     if (!googleEnabled(env)) return json({ ok: false, error: "Google Ads não configurado no Worker crm." });
     try {
@@ -960,6 +965,12 @@ export default {
       }
     }
     if (url.pathname === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n", { headers: { "content-type": "text/plain" } });
+    if (url.pathname === "/vendas" || url.pathname === "/vendas/") {
+      if (!isAdmin(request, env)) return unauthorized();
+      return new Response(VENDAS_HTML, {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" }
+      });
+    }
     if (url.pathname === "/" || url.pathname === "/admin" || url.pathname.startsWith("/admin/")) {
       if (!isAdmin(request, env)) return unauthorized();
       return new Response(ADMIN_HTML, {

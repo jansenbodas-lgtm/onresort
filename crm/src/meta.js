@@ -123,10 +123,7 @@ export async function sendStage(env, lead) {
   const t = Math.floor(Date.now() / 1000);
   const name = STAGE_EVENT[lead.stage] || "CRM_" + lead.stage;
   const extra = {};
-  if (lead.valor && (lead.stage === "proposta" || lead.stage === "venda")) {
-    extra.value = Number(lead.valor);
-    extra.currency = "BRL";
-  }
+  // valores de proposta/venda ficam só no CRM: não são enviados à Meta
   if ((lead.stage === "perdido" || lead.stage === "sem_interesse") && lead.motivo_perda) extra.motivo_perda = lead.motivo_perda;
   const ev = {
     event_name: name,

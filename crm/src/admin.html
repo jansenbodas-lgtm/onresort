@@ -206,6 +206,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <button class="btn btn-g" id="metaBtn" title="Gasto de cada campanha da Meta × qualidade dos leads no CRM">Relatório Meta</button>
   <button class="btn btn-g" id="relBtn" title="Gasto de cada campanha do Google × qualidade dos leads no CRM">Relatório Google</button>
   <button class="btn btn-g" id="acsBtn" title="Visitas do portal apartamentos, imóveis mais clicados e relatório do Imovômetro">Acessos do site</button>
+  <a class="btn btn-g" id="vendasBtn" href="/vendas" title="Vendas, comissões, previsão de recebimento e aniversários dos clientes">Negócios fechados<span class="badge" id="anivN" hidden title="Aniversários hoje"></span></a>
   <button class="btn btn-g" id="empBtn">Empreendimentos</button>
   <button class="btn btn-g" id="lixBtn" title="Leads excluídos nos últimos 30 dias: dá para trazer de volta">🗑 Lixeira</button>
   <button class="btn btn-o" id="newLead">+ Novo lead</button>
@@ -585,6 +586,11 @@ $("#sugBody").addEventListener("click",function(e){var box=e.target.closest(".su
 $("#sugBtn").onclick=function(){$("#dlgSug").showModal();sugLoad()};
 $("#sugClose").onclick=$("#sugCloseTop").onclick=function(){$("#dlgSug").close()};
 sugCount();
+function anivCheck(){api("/api/vendas/aniversarios").then(function(d){var hj=(d.aniversarios||[]).filter(function(a){return a.hoje});var b=$("#anivN");
+  b.textContent="🎂 "+hj.length;b.hidden=!hj.length;if(hj.length){$("#vendasBtn").title="Aniversário hoje: "+hj.map(function(a){return a.nome}).join(", ")+" — clique para mandar parabéns";
+    try{var k="aniv_"+d.hoje;if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,1);toast("🎂 Aniversário hoje: "+hj.map(function(a){return a.nome.split(" ")[0]}).join(", ")+" (veja em Negócios fechados)")}}catch(_){}}}).catch(function(){})}
+anivCheck();
+(function(){var lid=new URLSearchParams(location.search).get("lead");if(lid)setTimeout(function(){try{openLead(Number(lid))}catch(_){}},1500)})();
 
 /* Relatório Meta Ads × CRM */
 var metaDados=null,metaSeq=0,GEN={male:"Homens",female:"Mulheres",unknown:"Não informado"},

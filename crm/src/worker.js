@@ -2,7 +2,8 @@
 // - "/"                    painel (login padrão admin/admin; CRM_SENHA substitui a senha)
 // - POST /api/leads        público (landing pages enviam leads com "empreendimento")
 // - /api/leads...          leitura, edição, notas, CSV e CSV Google Ads (com login)
-// - /api/acessos          acessos do portal apartamentos e ranking dos imóveis (com login)
+// - POST /api/acesso       público: os sites de lançamento contam visitas e páginas (sem dados pessoais)
+// - /api/acessos          acessos dos sites (todos, portal ou um site; ?dias=N ou ?periodo=ontem) (com login)
 // - /api/imovometro       relatório do Imovômetro do portal: entrada, mensal, renda, idade (com login)
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
@@ -805,13 +806,102 @@ async function migrar(env) {
   return json({ ok: true, relatorio });
 }
 
-/* ---------- Acessos do portal apartamentos (tabela "acessos" do banco apartamentos-crm) ---------- */
+/* ---------- Acessos dos sites ----------
+ * - Portal apartamentos: tabela "acessos" do banco apartamentos-crm (visitas, páginas, imóveis, contatos, leads).
+ * - Sites de lançamento (empreendimentos com "Site" preenchido): cada página manda POST /api/acesso
+ *   {site, eventos:[{t:"visita"|"pagina"}]} e o CRM conta por dia na tabela acessos_sites (sem dados pessoais).
+ *   Formulários enviados = leads que chegaram pelo próprio site (campo "pagina" do lead no domínio do site).
+ */
 const diaBR = (d = new Date()) => new Date(d.getTime() - 3 * 3600e3).toISOString().slice(0, 10);
-async function acessosSite(url, env) {
-  const db = env.OLD_APARTAMENTOS;
-  if (!db) return json({ ok: false, error: "Banco do portal (apartamentos-crm) não está ligado ao CRM." });
+// período pedido pela tela: ?dias=N (até hoje) ou ?periodo=ontem
+function periodoAcessos(url) {
+  if (url.searchParams.get("periodo") === "ontem") { const d = diaBR(new Date(Date.now() - 864e5)); return { de: d, ate: d, dias: 1, ontem: true }; }
   const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias"), 10) || 30, 1), 730);
-  const de = diaBR(new Date(Date.now() - (dias - 1) * 864e5)), ate = diaBR();
+  return { de: diaBR(new Date(Date.now() - (dias - 1) * 864e5)), ate: diaBR(), dias, ontem: false };
+}
+const ACESSO_BOT = /bot|crawl|spider|slurp|preview|headless|lighthouse|facebookexternalhit|whatsapp|monitor|curl|wget|python|node-fetch/i;
+let acessosSitesOk = false;
+async function tabelaAcessosSites(db) {
+  if (acessosSitesOk) return;
+  await db.prepare(`CREATE TABLE IF NOT EXISTS acessos_sites (dia TEXT NOT NULL, site TEXT NOT NULL, tipo TEXT NOT NULL,
+    n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (dia, site, tipo))`).run();
+  acessosSitesOk = true;
+}
+const hostDe = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ""; } };
+// sites de lançamento = empreendimentos ativos com endereço do site cadastrado
+async function sitesLancamento(db) {
+  const { results } = await db.prepare("SELECT slug, nome, site_url FROM empreendimentos WHERE ativo = 1 AND site_url IS NOT NULL AND site_url <> '' ORDER BY ordem, nome").all();
+  return results.map((e) => ({ site: e.slug, nome: e.nome, host: hostDe(e.site_url) })).filter((e) => e.host);
+}
+// público: chamado pelas páginas dos sites (sendBeacon, texto simples, sem preflight)
+async function registrarAcessoSite(request, env) {
+  const ok = () => new Response(null, { status: 204, headers: CORS });
+  const ua = request.headers.get("user-agent") || "";
+  if (!ua || ACESSO_BOT.test(ua)) return ok();
+  let b = {}; try { b = JSON.parse(await request.text()); } catch {}
+  const site = String(b.site || "").toLowerCase().slice(0, 60);
+  if (!/^[a-z0-9-]+$/.test(site)) return ok();
+  const s = (await sitesLancamento(env.DB)).find((x) => x.site === site);
+  if (!s) return ok();
+  // só aceita de páginas do próprio site
+  const origem = hostDe(request.headers.get("origin") || request.headers.get("referer") || "");
+  if (origem && origem !== s.host && !origem.endsWith("." + s.host)) return ok();
+  const tipos = (Array.isArray(b.eventos) ? b.eventos : []).slice(0, 3).map((e) => e && e.t).filter((t) => t === "visita" || t === "pagina");
+  if (!tipos.length) return ok();
+  await tabelaAcessosSites(env.DB);
+  const dia = diaBR();
+  await env.DB.batch(tipos.map((t) => env.DB.prepare(`INSERT INTO acessos_sites (dia, site, tipo, n) VALUES (?, ?, ?, 1)
+    ON CONFLICT (dia, site, tipo) DO UPDATE SET n = n + 1`).bind(dia, site, t)));
+  return ok();
+}
+// visitas, páginas e formulários de um site de lançamento, por dia
+async function acessosLancamento(env, s, de, ate) {
+  await tabelaAcessosSites(env.DB);
+  const porDia = {};
+  const z = (d) => porDia[d] || (porDia[d] = { visita: 0, pagina: 0, lead: 0 });
+  const { results: ac } = await env.DB.prepare("SELECT dia, tipo, n FROM acessos_sites WHERE site = ? AND dia >= ? AND dia <= ?").bind(s.site, de, ate).all();
+  ac.forEach((r) => { if (r.tipo in z(r.dia)) z(r.dia)[r.tipo] += r.n; });
+  const { results: ld } = await env.DB.prepare(`SELECT date(created_at, '-3 hours') dia, pagina FROM leads
+    WHERE empreendimento = ? AND pagina IS NOT NULL AND date(created_at, '-3 hours') >= ? AND date(created_at, '-3 hours') <= ?`).bind(s.site, de, ate).all();
+  ld.forEach((r) => { const h = hostDe(r.pagina); if (h === s.host || h.endsWith("." + s.host)) z(r.dia).lead++; });
+  return porDia;
+}
+const diasEntre = (de, ate) => { const out = []; for (let t = Date.parse(de + "T12:00:00Z"); t <= Date.parse(ate + "T12:00:00Z"); t += 864e5) out.push(new Date(t).toISOString().slice(0, 10)); return out; };
+
+async function acessosSite(url, env) {
+  const { de, ate, dias, ontem } = periodoAcessos(url);
+  const lanc = await sitesLancamento(env.DB);
+  const sites = [{ site: "apartamentos", nome: "Portal apartamentos", host: "apartamentos.lancamentobarra.com.br" }, ...lanc];
+  const pedido = String(url.searchParams.get("site") || "");
+  const base = { ok: true, de, ate, dias, ontem, site: pedido, sites: sites.map(({ site, nome, host }) => ({ site, nome, host })) };
+  // um site de lançamento
+  const s = lanc.find((x) => x.site === pedido);
+  if (s) {
+    const porDia = await acessosLancamento(env, s, de, ate);
+    const zero = () => ({ visita: 0, pagina: 0, produto: 0, contato: 0, lead: 0 });
+    const totais = zero(), serie = diasEntre(de, ate).map((d) => { const x = { dia: d, ...zero(), ...(porDia[d] || {}) }; ["visita", "pagina", "lead"].forEach((k) => (totais[k] += x[k])); return x; });
+    return json({ ...base, tipo: "lancamento", totais, serie, ranking: [], rankingPorDia: {} });
+  }
+  // portal (sozinho ou somado aos sites de lançamento em "todos")
+  const portal = await acessosPortal(env, de, ate);
+  if (pedido === "apartamentos") return json({ ...base, tipo: "portal", ...portal });
+  const porSite = [{ site: "apartamentos", nome: "Portal apartamentos", visita: portal.totais.visita, pagina: portal.totais.pagina, lead: portal.totais.lead }];
+  const serie = portal.serie.map((x) => ({ ...x }));
+  const idx = Object.fromEntries(serie.map((x, i) => [x.dia, i]));
+  const totais = { ...portal.totais };
+  for (const l of lanc) {
+    const porDia = await acessosLancamento(env, l, de, ate);
+    const t = { site: l.site, nome: l.nome, visita: 0, pagina: 0, lead: 0 };
+    for (const [d, x] of Object.entries(porDia)) {
+      ["visita", "pagina", "lead"].forEach((k) => { t[k] += x[k]; totais[k] += x[k]; if (d in idx) serie[idx[d]][k] += x[k]; });
+    }
+    porSite.push(t);
+  }
+  return json({ ...base, site: "", tipo: "todos", totais, serie, porSite, ranking: portal.ranking, rankingPorDia: portal.rankingPorDia, portal: portal.totais });
+}
+
+async function acessosPortal(env, de, ate) {
+  const db = env.OLD_APARTAMENTOS;
   let results = [];
   try { ({ results } = await db.prepare("SELECT dia, tipo, slug, n FROM acessos WHERE dia >= ? AND dia <= ?").bind(de, ate).all()); }
   catch { results = []; } // tabela ainda não criada (nenhuma visita)
@@ -825,18 +915,16 @@ async function acessosSite(url, env) {
     if (r.slug && (r.tipo === "produto" || r.tipo === "contato" || r.tipo === "lead")) { somaRank(rank, r); somaRank(rankDia[r.dia] || (rankDia[r.dia] = {}), r); }
   }
   const ordena = (o) => Object.values(o).sort((a, b) => b.produto - a.produto || b.contato - a.contato || b.lead - a.lead);
-  const serie = [];
-  for (let i = dias - 1; i >= 0; i--) { const d = diaBR(new Date(Date.now() - i * 864e5)); serie.push({ dia: d, ...(porDia[d] || zero()) }); }
+  const serie = diasEntre(de, ate).map((d) => ({ dia: d, ...(porDia[d] || zero()) }));
   const rankingPorDia = Object.fromEntries(Object.entries(rankDia).map(([d, o]) => [d, ordena(o)]));
-  return json({ ok: true, de, ate, dias, totais, serie, ranking: ordena(rank), rankingPorDia });
+  return { totais, serie, ranking: ordena(rank), rankingPorDia };
 }
 
 /* ---------- Imovômetro do portal apartamentos (tabela "imo_sim": números de cada simulação, sem dados pessoais) ---------- */
 async function imovometroRelatorio(url, env) {
   const db = env.OLD_APARTAMENTOS;
   if (!db) return json({ ok: false, error: "Banco do portal (apartamentos-crm) não está ligado ao CRM." });
-  const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias"), 10) || 30, 1), 730);
-  const de = diaBR(new Date(Date.now() - (dias - 1) * 864e5)), ate = diaBR();
+  const { de, ate, dias } = periodoAcessos(url);
   let sims = [], ac = [];
   try { ({ results: sims } = await db.prepare("SELECT * FROM imo_sim WHERE dia >= ? AND dia <= ? ORDER BY id DESC LIMIT 20000").bind(de, ate).all()); } catch { sims = []; }
   try { ({ results: ac } = await db.prepare("SELECT tipo, SUM(n) n FROM acessos WHERE dia >= ? AND dia <= ? AND tipo IN ('imovometro','imo_contato','visita') GROUP BY tipo").bind(de, ate).all()); } catch { ac = []; }
@@ -881,6 +969,8 @@ async function handleApi(request, env, url, ctx) {
   if (parts[0] === "health") return json({ ok: true });
   if (parts[0] === "leads" && parts.length === 1 && m === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (parts[0] === "leads" && parts.length === 1 && m === "POST") return createLead(request, env, admin, ctx); // público
+  if (parts[0] === "acesso" && parts.length === 1 && m === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  if (parts[0] === "acesso" && parts.length === 1 && m === "POST") return registrarAcessoSite(request, env); // público (contagem dos sites)
   if (!admin) return unauthorized();
 
   if (parts[0] === "migrar" && m === "POST") return migrar(env);

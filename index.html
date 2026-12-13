@@ -552,5 +552,7 @@
 
 <script src="assets/js/config.js"></script>
 <script src="assets/js/main.js"></script>
+<!-- contagem de acessos para o CRM (Acessos dos sites): só visita e página, sem dados pessoais -->
+<script>(function(){try{if(/^(localhost|127\.)/.test(location.hostname)||navigator.webdriver)return;var e=[{t:"pagina"}];try{if(!sessionStorage.getItem("crm_visita")){sessionStorage.setItem("crm_visita","1");e.unshift({t:"visita"})}}catch(_){}var b=JSON.stringify({site:"on-resort",eventos:e}),u="https://crm.lancamentobarra.com.br/api/acesso";if(!(navigator.sendBeacon&&navigator.sendBeacon(u,b)))fetch(u,{method:"POST",body:b,keepalive:true,mode:"no-cors"}).catch(function(){})}catch(_){}})();</script>
 </body>
 </html>

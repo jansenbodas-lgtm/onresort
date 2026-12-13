@@ -263,7 +263,7 @@ async function whatsapp(env, corretorId, texto) {
     return r.ok && !/error|invalid|not/i.test(t.slice(0, 300)) ? { ok: true } : { ok: false, motivo: `CallMeBot: ${t.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)}` };
   } catch (err) { return { ok: false, motivo: err.message }; }
 }
-export async function email(env, assunto, html, texto) {
+async function email(env, assunto, html, texto) {
   if (!env.AVISO_EMAIL) return { ok: false, motivo: "falta configurar o e-mail (binding AVISO_EMAIL)" };
   try {
     await env.AVISO_EMAIL.send({ from: env.AVISO_EMAIL_DE || "crm@lancamentobarra.com.br", to: env.AVISO_EMAIL_PARA || "jansenbodas@gmail.com", subject: assunto, html, text: texto });

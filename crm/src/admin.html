@@ -171,11 +171,6 @@ dialog h3{margin:0 0 12px;font-weight:500}
 .sug .motivo{white-space:pre-line;font-size:13.5px;color:var(--ink2);margin:6px 0 8px}
 .sug details{margin:2px 0 4px 27px;font-size:13px;color:var(--ink2)}.sug details summary{cursor:pointer;color:var(--orange);font-weight:500}
 .sug details pre{white-space:pre-wrap;font-family:inherit;margin:6px 0 0;line-height:1.5}
-.fu-ficha{margin:10px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fffaf3}
-.fu-passo{font-size:13.5px;margin-top:5px;padding-left:10px;border-left:3px solid var(--line)}
-.fu-passo.hj{border-color:var(--orange)}.fu-passo.atr{border-color:var(--red)}.fu-passo.ok{border-color:var(--green,#1d7a3e);color:var(--ink2)}
-.fu-t td{vertical-align:middle;text-align:left}
-#fuBtn.fu-alerta{box-shadow:0 0 0 2px var(--orange) inset}
 .badge{display:inline-block;min-width:18px;padding:0 5px;border-radius:999px;background:var(--orange);color:#fff;font-size:11.5px;line-height:18px;margin-left:5px;text-align:center}
 .rel-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
 .rel-top select{padding:8px 10px;border:1px solid var(--line);border-radius:8px}
@@ -210,7 +205,6 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <button class="btn btn-g" id="sugBtn" title="Mudanças sugeridas para as campanhas do Google Ads (só aplicam com a sua confirmação)">Sugestões<span class="badge" id="sugN" hidden></span></button>
   <button class="btn btn-g" id="metaBtn" title="Gasto de cada campanha da Meta × qualidade dos leads no CRM">Relatório Meta</button>
   <button class="btn btn-g" id="relBtn" title="Gasto de cada campanha do Google × qualidade dos leads no CRM">Relatório Google</button>
-  <button class="btn btn-g" id="fuBtn" title="Follow-ups: 2 dias depois do primeiro contato (data escrita nas observações) e de novo 3 dias depois">🔔 Follow-up<span class="badge" id="fuN" hidden></span></button>
   <button class="btn btn-g" id="acsBtn" title="Visitas dos sites (todos ou um por um), imóveis mais clicados do portal e relatório do Imovômetro">Acessos do site</button>
   <a class="btn btn-g" id="vendasBtn" href="/vendas" title="Vendas, comissões, previsão de recebimento e aniversários dos clientes">Negócios fechados<span class="badge" id="anivN" hidden title="Aniversários hoje"></span></a>
   <button class="btn btn-g" id="empBtn">Empreendimentos</button>
@@ -249,7 +243,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
     <label class="f"><span>Etapa</span><select name="stage" id="newStage"></select></label>
     <label class="f full chk-meta"><input type="checkbox" name="veio_meta" value="1"> <b>Veio de anúncio pago do Meta</b> (Facebook / Instagram)<small>Deixe desmarcado para indicação, plantão, portal, ligação etc.: o lead não é enviado ao Meta e não conta para as campanhas de lá.</small></label>
     <label class="f full"><span>Próxima ação</span><input name="proxima_acao" placeholder="Ex.: Ligar amanhã às 10h" autocomplete="off"></label>
-    <label class="f full"><span>Observações</span><textarea name="observacoes" placeholder="Ex.: Primeiro contato 10/12. Como chegou, o que procura, orçamento… (a data do primeiro contato gera os avisos de follow-up)"></textarea></label>
+    <label class="f full"><span>Observações</span><textarea name="observacoes" placeholder="Como chegou, o que procura, orçamento…"></textarea></label>
     <p class="small f full" id="newErr" style="color:var(--red);margin:0"></p>
     <div class="f full" style="display:flex;gap:8px;justify-content:flex-end;flex-direction:row"><button type="button" class="btn btn-l" id="cancelNew">Cancelar</button><button class="btn btn-o">Salvar lead</button></div>
   </form>
@@ -272,11 +266,6 @@ dialog h3{margin:0 0 12px;font-weight:500}
     <p class="small f full" id="negErr" style="color:var(--red);margin:0"></p>
     <div class="f full" style="display:flex;gap:8px;flex-direction:row;align-items:center"><button type="button" class="btn-del" id="negDel" hidden>Excluir proposta</button><span class="sp"></span><button type="button" class="btn btn-l" id="negCancel">Cancelar</button><button class="btn btn-o">Salvar proposta</button></div>
   </form>
-</dialog>
-<dialog id="dlgFu" style="width:min(820px,96vw)">
-  <div style="display:flex;align-items:center;gap:12px"><h3 style="margin-right:auto">🔔 Follow-ups</h3><button class="btn btn-l" id="fuClose">Fechar ×</button></div>
-  <p class="small" style="margin:-6px 0 12px">Escreva nas <b>Observações</b> do lead a data do primeiro contato (ex.: <i>Primeiro contato 10/12</i>). O CRM avisa o <b>1º follow-up 2 dias depois</b> e o <b>2º, 3 dias depois do 1º</b>. O aviso some ao clicar em <b>Feito</b> ou ao registrar uma ligação, WhatsApp, e-mail ou visita no lead. Todo dia às 8h chega um e-mail com os follow-ups do dia.</p>
-  <div id="fuBody"><p class="small">Carregando…</p></div>
 </dialog>
 <dialog id="dlgLix" style="width:min(760px,96vw)">
   <div style="display:flex;align-items:center;gap:12px"><h3 style="margin-right:auto">🗑 Lixeira</h3><button class="btn btn-l" id="lixClose">Fechar ×</button></div>
@@ -447,8 +436,8 @@ function drawer(){var l=current,s=SMAP[l.stage]||{};
      '<label class="f full"><span>Próxima ação</span><input name="proxima_acao" value="'+esc(l.proxima_acao||"")+'" placeholder="Ex.: Enviar tabela até sexta"></label>'+
      (l.stage==="perdido"?'<label class="f full"><span>Motivo da perda</span><select name="motivo_perda">'+opt(l.motivo_perda,["Preço","Prazo de entrega","Comprou outro imóvel","Sem crédito/financiamento","Parou de responder","Só pesquisando","Outro"])+'</select></label>':'')+
      (l.stage==="sem_interesse"?'<label class="f full"><span>Por que não tem interesse?</span><select name="motivo_perda">'+opt(l.motivo_perda,["Só queria informação","Procura outra região","Procura outro tipo de imóvel","Fora do orçamento","Não quer investir agora","Não lembra do cadastro","Contato errado/spam","Outro"])+'</select></label>':'')+
-     '<label class="f full"><span>Observações</span><textarea name="observacoes" placeholder="Ex.: Primeiro contato 10/12 (gera os avisos de follow-up)">'+esc(l.observacoes||"")+'</textarea></label>'+
-    '</form>'+fuFicha(l)+
+     '<label class="f full"><span>Observações</span><textarea name="observacoes">'+esc(l.observacoes||"")+'</textarea></label>'+
+    '</form>'+
     (l.anuncio?'<div class="sec">Veio do anúncio</div><div class="origem-ad">'+[["Campanha",l.anuncio.campanha],["Conjunto",l.anuncio.conjunto],["Palavra-chave",l.anuncio.palavra]].filter(function(x){return x[1]}).map(function(x){return'<div><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>'}).join("")+'</div>':(l.utm_content||l.utm_term?'<div class="sec">Veio do anúncio</div><div class="origem-ad">'+[["Campanha",l.utm_campaign],["Conjunto / conteúdo",l.utm_content],["Termo",l.utm_term]].filter(function(x){return x[1]}).map(function(x){return'<div><span>'+x[0]+'</span><b>'+esc(x[1])+'</b></div>'}).join("")+'</div>':''))+
     ((l.utm_source&&!l.anuncio)||l.cidade?'<div class="small">'+[l.utm_source&&!l.anuncio&&("Campanha: "+[l.utm_source,l.utm_medium,l.utm_campaign].filter(Boolean).join(" / ")),l.cidade&&("Local: "+l.cidade)].filter(Boolean).map(esc).join(" · ")+'</div>':'')+
     (l.sem_meta?'<div class="small meta-off">🚫 Não enviado ao Meta: cadastro manual que não veio de anúncio. <button type="button" class="lnk" data-meta="0">Veio de anúncio do Meta? Passar a enviar</button></div>':'')+
@@ -461,7 +450,7 @@ function drawer(){var l=current,s=SMAP[l.stage]||{};
    '</div>'+
    '<div class="df"><button class="btn-del" id="dDel">Excluir lead</button><span class="sp"></span><span class="small" id="dState"></span><button class="btn btn-o" id="dSave">Salvar dados</button></div>';
 }
-function syncLead(d){setTimeout(fuCheck,300);current=d.lead;var i=leads.findIndex(function(x){return x.id===current.id});var keep=i>-1?leads[i]:{};var merged=Object.assign({},keep,current);delete merged.atividades;delete merged.negociacoes;merged.outros=(current.outros||[]).length;if(i>-1)leads[i]=merged;else leads.unshift(merged);render();drawer()}
+function syncLead(d){current=d.lead;var i=leads.findIndex(function(x){return x.id===current.id});var keep=i>-1?leads[i]:{};var merged=Object.assign({},keep,current);delete merged.atividades;delete merged.negociacoes;merged.outros=(current.outros||[]).length;if(i>-1)leads[i]=merged;else leads.unshift(merged);render();drawer()}
 $("#drawer").addEventListener("click",function(e){
   var b=e.target.closest("button");if(!b)return;
   if(b.id==="dClose")return closeLead();
@@ -601,34 +590,6 @@ function anivCheck(){api("/api/vendas/aniversarios").then(function(d){var hj=(d.
   b.textContent="🎂 "+hj.length;b.hidden=!hj.length;if(hj.length){$("#vendasBtn").title="Aniversário hoje: "+hj.map(function(a){return a.nome}).join(", ")+" — clique para mandar parabéns";
     try{var k="aniv_"+d.hoje;if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,1);toast("🎂 Aniversário hoje: "+hj.map(function(a){return a.nome.split(" ")[0]}).join(", ")+" (veja em Negócios fechados)")}}catch(_){}}}).catch(function(){})}
 anivCheck();
-
-/* Follow-ups: 1º 2 dias depois do primeiro contato (data nas observações), 2º 3 dias depois do 1º */
-function d8f(x){return x?x.split("-").reverse().join("/"):""}
-function fuQuando(v,hoje){var dd=Math.round((Date.parse(v+"T12:00:00Z")-Date.parse(hoje+"T12:00:00Z"))/864e5);return dd<0?"atrasado "+(-dd)+" dia"+(dd===-1?"":"s"):dd===0?"hoje":dd===1?"amanhã":"em "+dd+" dias"}
-function fuFicha(l){var f=l.followup;if(!f)return"";
-  if(!f.contato)return'<div class="small fu-ficha">🔔 Para receber os avisos de follow-up, escreva nas observações a data do primeiro contato (ex.: <i>Primeiro contato 10/12</i>) e salve.</div>';
-  var hoje=new Date(Date.now()-3*3600e3).toISOString().slice(0,10);
-  function passo(n,v,ok){return'<div class="fu-passo'+(ok?" ok":v<hoje?" atr":v===hoje?" hj":"")+'"><b>'+n+'º follow-up</b> · '+d8f(v)+' · '+(ok?"✓ feito":fuQuando(v,hoje)+(f.pendente&&f.pendente.n===n?' <button type="button" class="lnk" data-fu="'+n+'">Marcar como feito</button>':""))+'</div>'}
-  return'<div class="fu-ficha"><div class="small">🔔 Primeiro contato em <b>'+d8f(f.contato)+'</b> (lido das observações)</div>'+passo(1,f.vence1,f.feito1)+passo(2,f.vence2,f.feito2)+
-    (!f.pendente&&!f.feito2&&["venda","sem_interesse","perdido"].indexOf(l.stage)>-1?'<div class="small">Sem avisos: lead em “'+esc((SMAP[l.stage]||{}).label||l.stage)+'”.</div>':"")+'</div>'}
-var fuItens=[],fuHoje="";
-function fuCheck(){api("/api/followups").then(function(d){fuItens=d.itens||[];fuHoje=d.hoje;var v=fuItens.filter(function(x){return x.status!=="proximo"});
-  var b=$("#fuN");b.textContent=v.length;b.hidden=!v.length;$("#fuBtn").classList.toggle("fu-alerta",v.length>0);
-  if(v.length){try{var k="fu_"+d.hoje;if(!sessionStorage.getItem(k)){sessionStorage.setItem(k,1);toast("🔔 "+v.length+" follow-up(s) para hoje: "+v.slice(0,3).map(function(x){return x.nome.split(" ")[0]}).join(", ")+(v.length>3?"…":""))}}catch(_){}}
-  if($("#dlgFu").open)fuRender()}).catch(function(){})}
-function fuRender(){var g={atrasado:[],hoje:[],proximo:[]};fuItens.forEach(function(x){g[x.status].push(x)});
-  function bloco(t,cor,lst){if(!lst.length)return"";return'<h4 style="margin:14px 0 6px;color:'+cor+'">'+t+' ('+lst.length+')</h4><table class="rel-t fu-t"><tbody>'+lst.map(function(x){
-    return'<tr><td><b>'+esc(x.nome)+'</b><div class="small">'+esc(empNome(x.empreendimento))+' · '+esc((SMAP[x.stage]||{}).label||x.stage)+'</div></td><td><b>'+x.n+'º follow-up</b><div class="small">'+d8f(x.vence)+' · '+fuQuando(x.vence,fuHoje)+'</div></td><td class="small">1º contato<br>'+d8f(x.contato)+'</td>'+
-      '<td style="white-space:nowrap;text-align:right"><a class="btn btn-l" href="'+waUrl(x)+'" target="_blank" rel="noopener" title="Abrir WhatsApp">💬</a> <button class="btn btn-l" data-fuopen="'+x.id+'">Abrir</button> <button class="btn btn-o" data-fuok="'+x.id+'" data-n="'+x.n+'">Feito</button></td></tr>'}).join("")+'</tbody></table>'}
-  $("#fuBody").innerHTML=(bloco("Atrasados","var(--red)",g.atrasado)+bloco("Para hoje","var(--orange)",g.hoje)+bloco("Próximos dias","var(--teal)",g.proximo))||'<p class="small">Nenhum follow-up pendente. 🎉</p>'}
-$("#fuBtn").onclick=function(){fuRender();$("#dlgFu").showModal();fuCheck()};
-$("#fuClose").onclick=function(){$("#dlgFu").close()};
-$("#fuBody").addEventListener("click",function(e){var b=e.target.closest("button");if(!b)return;
-  if(b.dataset.fuopen){$("#dlgFu").close();openLead(Number(b.dataset.fuopen));return}
-  if(b.dataset.fuok){b.disabled=true;api("/api/followups/"+b.dataset.fuok+"/feito",{method:"POST",body:{n:Number(b.dataset.n)}}).then(function(d){toast(b.dataset.n+"º follow-up feito");if(current&&d.lead&&current.id===d.lead.id)syncLead(d);fuCheck()}).catch(function(err){b.disabled=false;toast(err.message)})}});
-$("#drawer").addEventListener("click",function(e){var b=e.target.closest("button[data-fu]");if(!b||!current)return;
-  api("/api/followups/"+current.id+"/feito",{method:"POST",body:{n:Number(b.dataset.fu)}}).then(function(d){syncLead(d);toast(b.dataset.fu+"º follow-up feito");fuCheck()}).catch(function(err){toast(err.message)})});
-fuCheck();setInterval(fuCheck,10*60*1000);
 (function(){var lid=new URLSearchParams(location.search).get("lead");if(lid)setTimeout(function(){try{openLead(Number(lid))}catch(_){}},1500)})();
 
 /* Relatório Meta Ads × CRM */

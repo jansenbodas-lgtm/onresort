@@ -8,8 +8,7 @@
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import VENDAS_HTML from "./vendas.html";
-import { handleVendas, copiarParaVendas, aniversariantes, avisosAniversario, email as enviarEmail } from "./vendas.js";
-import { listarFollowups, followupDoLead, marcarFeito, avisosFollowup } from "./followup.js";
+import { handleVendas, copiarParaVendas, aniversariantes, avisosAniversario } from "./vendas.js";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
 import { metaAdsEnabled, relatorioMeta, analiseMeta, listarSugestoesMeta, criarSugestaoMeta, aplicarSugestaoMeta, recusarSugestaoMeta } from "./metaads.js";
 import { listarSugestoes, criarSugestao, aplicarSugestao, recusarSugestao } from "./sugestoes.js";
@@ -386,9 +385,7 @@ async function getLead(db, id) {
     "SELECT id, empreendimento, stage FROM leads WHERE telefone_digitos = ? AND id <> ? ORDER BY id"
   ).bind(lead.telefone_digitos, id).all();
   const { results: negociacoes } = await db.prepare("SELECT * FROM negociacoes WHERE lead_id = ? ORDER BY id DESC").bind(id).all();
-  let followup = null;
-  try { followup = await followupDoLead(db, lead); } catch (e) { console.error("followup", e.message); }
-  return { ...lead, atividades: results, outros, negociacoes, followup };
+  return { ...lead, atividades: results, outros, negociacoes };
 }
 
 async function createLead(request, env, admin, ctx) {
@@ -978,17 +975,6 @@ async function handleApi(request, env, url, ctx) {
 
   if (parts[0] === "migrar" && m === "POST") return migrar(env);
   if (parts[0] === "acessos" && m === "GET") return acessosSite(url, env);
-  // follow-ups: GET /api/followups (pendentes) · POST /api/followups/:leadId/feito {n: 1|2} · POST /api/followups/avisar (manda o e-mail de hoje)
-  if (parts[0] === "followups" && parts.length === 1 && m === "GET") return json({ ok: true, ...(await listarFollowups(env.DB)) });
-  if (parts[0] === "followups" && parts[1] === "avisar" && m === "POST") return json({ ok: true, ...(await avisosFollowup(env, enviarEmail, { forcar: true })) });
-  if (parts[0] === "followups" && parts[2] === "feito" && m === "POST") {
-    const lid = Number(parts[1]);
-    const lead = Number.isInteger(lid) && lid > 0 ? await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(lid).first() : null;
-    if (!lead) return json({ ok: false, error: "Lead não encontrado." }, 404);
-    const b = await readBody(request);
-    try { await marcarFeito(env.DB, lead, Number(b.n) === 2 ? 2 : 1); } catch (e) { return json({ ok: false, error: e.message }, 400); }
-    return json({ ok: true, lead: await getLead(env.DB, lid) });
-  }
   if (parts[0] === "imovometro" && m === "GET") return imovometroRelatorio(url, env);
   if (parts[0] === "google" && parts[1] === "teste") return googleTeste(env);
   if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
@@ -1058,10 +1044,9 @@ async function handleApi(request, env, url, ctx) {
 }
 
 export default {
-  // todo dia às 8h (Brasília): avisos de aniversário dos clientes (WhatsApp do corretor + e-mail) e follow-ups do dia (e-mail)
+  // todo dia às 8h (Brasília): avisos de aniversário dos clientes (WhatsApp do corretor + e-mail)
   async scheduled(event, env, ctx) {
     ctx.waitUntil(avisosAniversario(env).then((r) => console.log("avisos de aniversário", JSON.stringify(r))).catch((err) => console.error("avisos", err)));
-    ctx.waitUntil(avisosFollowup(env, enviarEmail).then((r) => console.log("avisos de follow-up", JSON.stringify(r))).catch((err) => console.error("follow-up", err)));
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);

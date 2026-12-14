@@ -30,7 +30,7 @@ async function ensure(db) {
   if (vendasOk) return;
   await db.batch(SCHEMA_VENDAS.map((s) => db.prepare(s)));
   // colunas novas em tabelas que já existem
-  for (const col of ["corretor TEXT"]) { try { await db.prepare(`ALTER TABLE vendas ADD COLUMN ${col}`).run(); } catch {} }
+  for (const col of ["corretor TEXT", "pais TEXT", "representante TEXT"]) { try { await db.prepare(`ALTER TABLE vendas ADD COLUMN ${col}`).run(); } catch {} }
   vendasOk = true;
 }
 const now = () => new Date().toISOString();
@@ -123,7 +123,7 @@ export async function aniversariantes(db, dias = 7) {
 }
 
 /* ---------- API ---------- */
-const CAMPOS = ["corretor", "empreendimento", "nome", "email", "telefone", "aniversario", "cpf", "endereco", "data_venda", "unidade", "valor_venda", "comissao_pct", "valor_comissao", "status", "observacoes"];
+const CAMPOS = ["corretor", "empreendimento", "nome", "email", "telefone", "aniversario", "cpf", "endereco", "data_venda", "unidade", "valor_venda", "comissao_pct", "valor_comissao", "status", "observacoes", "pais", "representante"];
 function valores(b, atual = {}) {
   const row = {};
   for (const k of CAMPOS) {
@@ -134,7 +134,7 @@ function valores(b, atual = {}) {
     else if (k === "aniversario") row[k] = aniv(b[k]);
     else if (k === "status") row[k] = ["ativa", "distratada"].includes(b[k]) ? b[k] : "ativa";
     else if (k === "corretor") row[k] = CORRETORES[b[k]] ? b[k] : null;
-    else row[k] = clean(b[k], k === "observacoes" || k === "endereco" ? 2000 : 160);
+    else row[k] = clean(b[k], k === "observacoes" || k === "endereco" ? 2000 : k === "representante" ? 500 : 160);
   }
   // comissão calculada pelo percentual quando o valor não foi informado
   // (ou o campo veio vazio); usa o valor de venda novo ou o que já estava salvo

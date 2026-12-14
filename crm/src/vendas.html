@@ -98,6 +98,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <input type="search" id="q" placeholder="Buscar cliente, e-mail, telefone ou unidade">
   <select id="fEmp"><option value="">Todos os empreendimentos</option></select>
   <select id="fCor"><option value="">Todos os corretores</option></select>
+  <select id="fRes"><option value="">Brasil e exterior</option><option value="br">Moram no Brasil</option><option value="ext">Moram no exterior</option></select>
   <select id="fSt"><option value="ativa">Vendas ativas</option><option value="">Todas</option><option value="distratada">Distratadas</option></select>
 </div>
 <div class="kpis" id="kpis"></div>
@@ -146,11 +147,12 @@ function dt(s){if(!s)return"";var p=s.slice(0,10).split("-");return p[2]+"/"+p[1
 function addMes(m,n){var p=m.split("-").map(Number),y=p[0],mo=p[1]+n;while(mo>12){mo-=12;y++}while(mo<1){mo+=12;y--}return y+"-"+String(mo).padStart(2,"0")}
 function fmtTel(t){var d=String(t||"").replace(/\D/g,"");if(d.length===13&&d.indexOf("55")===0)d=d.slice(2);if(d.length===11)return"("+d.slice(0,2)+") "+d.slice(2,7)+"-"+d.slice(7);if(d.length===10)return"("+d.slice(0,2)+") "+d.slice(2,6)+"-"+d.slice(6);return t||""}
 function wa(t,msg){var d=String(t||"").replace(/\D/g,"");if(d.length<=11)d="55"+d;return"https://wa.me/"+d+"?text="+encodeURIComponent(msg)}
+function ext(v){var p=String(v.pais||"").trim().toLowerCase();return!!p&&p!=="brasil"&&p!=="br"}
 function empNome(s){return EMPN[s]||s||"—"}
 function corNome(id){return CN[id]||""}
-function filtradas(){var q=$("#q").value.trim().toLowerCase(),fe=$("#fEmp").value,fs=$("#fSt").value,fc=$("#fCor").value;
-  return vendas.filter(function(v){if(fe&&v.empreendimento!==fe)return false;if(fs&&v.status!==fs)return false;if(fc&&(fc==="-"?v.corretor:v.corretor!==fc))return false;
-    return!q||[v.nome,v.email,v.telefone,v.unidade,v.cpf].join(" ").toLowerCase().indexOf(q)>-1})}
+function filtradas(){var q=$("#q").value.trim().toLowerCase(),fe=$("#fEmp").value,fs=$("#fSt").value,fc=$("#fCor").value,fr=$("#fRes").value;
+  return vendas.filter(function(v){if(fe&&v.empreendimento!==fe)return false;if(fs&&v.status!==fs)return false;if(fr&&(fr==="ext")!==ext(v))return false;if(fc&&(fc==="-"?v.corretor:v.corretor!==fc))return false;
+    return!q||[v.nome,v.email,v.telefone,v.unidade,v.cpf,v.pais].join(" ").toLowerCase().indexOf(q)>-1})}
 
 /* ---------- Aniversários ---------- */
 function msgAniv(a){return"Olá, "+String(a.nome||"").split(" ")[0]+"! Feliz aniversário! 🎉 Desejo um novo ano cheio de saúde, alegrias e conquistas. Um grande abraço!"}
@@ -164,7 +166,7 @@ function bday(){var b=$("#bday");var hj=aniv.filter(function(a){return a.hoje}),
 function kpis(L){var vgv=0,com=0,rec=0,arec=0,mesAtual=hoje.slice(0,7),noMes=0,atr=0;
   L.forEach(function(v){if(v.status==="ativa"){vgv+=Number(v.valor_venda)||0;com+=Number(v.valor_comissao)||0}
     (v.parcelas||[]).forEach(function(p){if(p.pago)rec+=p.valor;else{arec+=p.valor;if(p.mes===mesAtual)noMes+=p.valor;if(p.mes<mesAtual)atr+=p.valor}})});
-  $("#kpis").innerHTML=[["Vendas",L.filter(function(v){return v.status==="ativa"}).length],["Valor vendido (VGV)",rs(vgv)],["Comissão total",rs(com)],["Já recebido",rs(rec)],["A receber",rs(arec)],["Previsto neste mês",rs(noMes)],["Atrasado",rs(atr)]]
+  $("#kpis").innerHTML=[["Vendas",L.filter(function(v){return v.status==="ativa"}).length],["Clientes no exterior",L.filter(function(v){return v.status==="ativa"&&ext(v)}).length],["Valor vendido (VGV)",rs(vgv)],["Comissão total",rs(com)],["Já recebido",rs(rec)],["A receber",rs(arec)],["Previsto neste mês",rs(noMes)],["Atrasado",rs(atr)]]
     .map(function(k){return'<div class="kpi"><b>'+k[1]+'</b><span>'+k[0]+'</span></div>'}).join("")}
 
 /* ---------- Previsão por mês ---------- */
@@ -186,12 +188,12 @@ function board(L){var mesAtual=hoje.slice(0,7),cols={},ids={};L.forEach(function
 /* ---------- Lista de vendas ---------- */
 function lista(L){$("#list").innerHTML=L.length?'<table><thead><tr><th>Data</th><th>Cliente</th><th>Empreendimento</th><th>Corretor(a)</th><th class="num">Venda</th><th class="num">Comissão</th><th class="num">Recebido</th><th class="num">A receber</th><th>Aniversário</th><th>Situação</th></tr></thead><tbody>'+
   L.map(function(v){var rec=0,ar=0;(v.parcelas||[]).forEach(function(p){if(p.pago)rec+=p.valor;else ar+=p.valor});
-    return'<tr data-id="'+v.id+'"><td>'+dt(v.data_venda)+'</td><td><b>'+esc(v.nome)+'</b><div class="calc">'+esc(fmtTel(v.telefone))+(v.email?" · "+esc(v.email):"")+'</div></td><td>'+esc(empNome(v.empreendimento))+(v.unidade?'<div class="calc">un. '+esc(v.unidade)+'</div>':'')+'</td><td>'+(v.corretor?esc(corNome(v.corretor)):'<span class="tag atr">Definir</span>')+'</td><td class="num">'+rs(v.valor_venda)+'</td><td class="num">'+rs(v.valor_comissao)+(v.comissao_pct?'<div class="calc">'+String(v.comissao_pct).replace(".",",")+'%</div>':'')+'</td><td class="num">'+rs(rec)+'</td><td class="num">'+rs(ar)+'</td><td>'+(v.aniversario?dt(v.aniversario.replace(/^--/,"0000-")).slice(0,5):'<span class="calc">—</span>')+'</td><td>'+(v.status==="ativa"?'<span class="tag ok">Ativa</span>':'<span class="tag atr">Distratada</span>')+'</td></tr>'}).join("")+'</tbody></table>'
+    return'<tr data-id="'+v.id+'"><td>'+dt(v.data_venda)+'</td><td><b>'+esc(v.nome)+'</b>'+(ext(v)?' <span class="tag" title="Mora no exterior">🌎 '+esc(v.pais)+'</span>':'')+'<div class="calc">'+esc(fmtTel(v.telefone))+(v.email?" · "+esc(v.email):"")+'</div></td><td>'+esc(empNome(v.empreendimento))+(v.unidade?'<div class="calc">un. '+esc(v.unidade)+'</div>':'')+'</td><td>'+(v.corretor?esc(corNome(v.corretor)):'<span class="tag atr">Definir</span>')+'</td><td class="num">'+rs(v.valor_venda)+'</td><td class="num">'+rs(v.valor_comissao)+(v.comissao_pct?'<div class="calc">'+String(v.comissao_pct).replace(".",",")+'%</div>':'')+'</td><td class="num">'+rs(rec)+'</td><td class="num">'+rs(ar)+'</td><td>'+(v.aniversario?dt(v.aniversario.replace(/^--/,"0000-")).slice(0,5):'<span class="calc">—</span>')+'</td><td>'+(v.status==="ativa"?'<span class="tag ok">Ativa</span>':'<span class="tag atr">Distratada</span>')+'</td></tr>'}).join("")+'</tbody></table>'
   :'<div class="empty">Nenhuma venda encontrada.</div>'}
 
 function render(){var L=filtradas();kpis(L);if(view==="mes")board(L);else lista(L);
   var e=$("#fEmp").value;$("#csv").href="data:text/csv;charset=utf-8,"+encodeURIComponent(csv(L))}
-function csv(L){var cols=["id","data_venda","nome","telefone","email","aniversario","cpf","empreendimento","unidade","valor_venda","comissao_pct","valor_comissao","status"];
+function csv(L){var cols=["id","data_venda","nome","telefone","email","aniversario","cpf","pais","representante","empreendimento","unidade","valor_venda","comissao_pct","valor_comissao","status"];
   var q=function(v){return'"'+String(v==null?"":v).replace(/"/g,'""')+'"'};
   var rows=[cols.concat(["parcelas"]).join(";")].concat(L.map(function(v){return cols.map(function(c){return q(v[c])}).concat([q((v.parcelas||[]).map(function(p){return p.mes+" "+fmtIn(p.valor)+(p.pago?" (recebido)":"")}).join(" | "))]).join(";")}));
   return"﻿"+rows.join("\r\n")}
@@ -217,6 +219,8 @@ function drawer(){var v=cur,ps=v.parcelas||[],tot=ps.reduce(function(s,p){return
    '<label class="f"><span>Data de aniversário</span><input name="aniversario" type="date" value="'+esc(/^\d{4}/.test(v.aniversario||"")?v.aniversario:"")+'"></label>'+
    '<label class="f"><span>CPF</span><input name="cpf" value="'+esc(v.cpf||"")+'"></label>'+
    '<label class="f full"><span>Endereço</span><input name="endereco" value="'+esc(v.endereco||"")+'"></label>'+
+   '<label class="f"><span>País de residência (vazio = Brasil)</span><input name="pais" placeholder="Brasil" value="'+esc(v.pais||"")+'"></label>'+
+   '<label class="f full"><span>Representante no Brasil (contato de emergência, obrigatório para quem mora fora)</span><input name="representante" placeholder="Nome, CPF, telefone, e-mail" value="'+esc(v.representante||"")+'"></label>'+
    '<div class="sec f full">Venda</div>'+
    '<label class="f full"><span>Corretor(a) da venda (recebe o aviso de aniversário no WhatsApp)</span><select name="corretor"><option value="">— escolha —</option>'+CORR.map(function(c){return'<option value="'+c.id+'"'+(v.corretor===c.id?" selected":"")+'>'+esc(c.nome)+'</option>'}).join("")+'</select></label>'+
    '<label class="f"><span>Empreendimento</span><input name="empreendimento" list="dlEmp" value="'+esc(v.empreendimento||"")+'"></label>'+
@@ -258,7 +262,7 @@ $("#ov").onclick=closeV;document.addEventListener("keydown",function(e){if(e.key
 $("#board").addEventListener("click",function(e){var c=e.target.closest(".card");if(c)openV(c.dataset.v)});
 $("#list").addEventListener("click",function(e){var r=e.target.closest("tr[data-id]");if(r)openV(r.dataset.id)});
 $$(".seg button").forEach(function(b){b.onclick=function(){$$(".seg button").forEach(function(x){x.classList.toggle("on",x===b)});view=b.dataset.view;$("#board").hidden=view!=="mes";$("#list").hidden=view!=="lista";render()}});
-var tq;$("#q").addEventListener("input",function(){clearTimeout(tq);tq=setTimeout(render,200)});["#fEmp","#fSt","#fCor"].forEach(function(s){$(s).onchange=render});
+var tq;$("#q").addEventListener("input",function(){clearTimeout(tq);tq=setTimeout(render,200)});["#fEmp","#fSt","#fCor","#fRes"].forEach(function(s){$(s).onchange=render});
 /* Avisos de aniversário */
 function avStatus(){$("#avStatus").innerHTML=CORR.map(function(c){return'<div class="prow" style="grid-template-columns:1fr auto"><div><div class="pm">WhatsApp de '+esc(c.nome)+'</div><div class="pd">'+(c.whatsapp?"configurado":"falta a chave do CallMeBot (Secret CALLMEBOT_"+c.id.toUpperCase()+")")+'</div></div><span class="tag '+(c.whatsapp?"ok":"atr")+'">'+(c.whatsapp?"Pronto":"Pendente")+'</span></div>'}).join("")+
   '<div class="prow" style="grid-template-columns:1fr auto"><div><div class="pm">E-mail jansenbodas@gmail.com</div><div class="pd">'+(EMAILOK?"configurado":"falta ativar o e-mail da Cloudflare")+'</div></div><span class="tag '+(EMAILOK?"ok":"atr")+'">'+(EMAILOK?"Pronto":"Pendente")+'</span></div>'}

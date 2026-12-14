@@ -18,7 +18,7 @@
 //                       vale para todos os grupos da campanha; "Desconhecido" nunca é excluído
 // Na campanha que já existe (tudo o que é criado nasce PAUSADO; "publicar" ativa depois):
 //   criar_grupo         { nome, cpc?, palavras: [...], negativas?: [...], anuncio: { titulos, descricoes, url_final, caminho1?, caminho2? } }
-//   novo_anuncio        { anuncio, exceto?: [nomes de grupos] }   1 anúncio novo em cada grupo que já existe
+//   novo_anuncio        { anuncio, exceto?: [nomes de grupos], grupos?: [só estes grupos] }   1 anúncio novo em cada grupo que já existe
 //   adicionar_locais    { locais: ["São Paulo", ...] }            soma às regiões atuais
 //   extensoes           { sitelinks: [{ texto, d1, d2, url }], destaques: [...], snippet: { cabecalho, valores }, telefone }
 //   sufixo_url          { sufixo }                                sufixo do URL final da campanha (UTMs)
@@ -398,7 +398,15 @@ function normalizarExtra(it, est) {
       x.exceto = lista(it.exceto, 30);
       x.substituir = !!it.substituir;
       x.ativo = !!it.ativo;
-      x.descricao = x.ativo && !x.substituir
+      x.grupos = lista(it.grupos, 30);
+      if (x.grupos.length && est && est.grupos) {
+        const tem = new Set(Object.values(est.grupos).map((n) => String(n).toLowerCase()));
+        const falta = x.grupos.filter((g) => !tem.has(g.toLowerCase()));
+        if (falta.length) throw new Error(`Grupo não encontrado na campanha: ${falta.join(", ")}`);
+      }
+      x.descricao = x.grupos.length
+        ? `Criar 1 anúncio novo ${x.substituir ? "ATIVO (pausando o atual)" : x.ativo ? "ATIVO (o atual continua rodando)" : "(PAUSADO)"} só no grupo ${x.grupos.map((g) => `“${g}”`).join(", ")}, levando para ${x.anuncio.url_final}`
+        : x.ativo && !x.substituir
         ? `Criar 1 anúncio novo ATIVO (os anúncios atuais continuam rodando), levando para ${x.anuncio.url_final}`
         : x.substituir
         ? `Trocar o anúncio: criar 1 anúncio novo ATIVO em cada grupo e pausar os anúncios atuais, levando para ${x.anuncio.url_final}`
@@ -526,9 +534,11 @@ async function operacoesExtra(env, campanhaId, it, est) {
       return ops;
     }
     case "novo_anuncio": {
-      const fora = new Set(it.exceto.map((n) => n.toLowerCase()));
+      const fora = new Set((it.exceto || []).map((n) => n.toLowerCase()));
+      const so = new Set((it.grupos || []).map((n) => n.toLowerCase()));
       for (const [gid, nome] of Object.entries(est.grupos)) {
         if (fora.has(String(nome).toLowerCase())) continue;
+        if (so.size && !so.has(String(nome).toLowerCase())) continue;
         ops.push({ adGroupAdOperation: { create: { adGroup: `customers/${cid}/adGroups/${gid}`, status: it.substituir || it.ativo ? "ENABLED" : "PAUSED", ad: { finalUrls: [it.anuncio.url_final], responsiveSearchAd: rsa(it.anuncio) } } } });
         if (it.substituir) {
           const atuais = await gaql(env, `SELECT ad_group_ad.resource_name FROM ad_group_ad WHERE ad_group.id = ${gid} AND ad_group_ad.status = 'ENABLED'`);

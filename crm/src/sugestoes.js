@@ -397,7 +397,10 @@ function normalizarExtra(it, est) {
       x.anuncio = validarAnuncio(it.anuncio, "anúncio novo");
       x.exceto = lista(it.exceto, 30);
       x.substituir = !!it.substituir;
-      x.descricao = x.substituir
+      x.ativo = !!it.ativo;
+      x.descricao = x.ativo && !x.substituir
+        ? `Criar 1 anúncio novo ATIVO (os anúncios atuais continuam rodando), levando para ${x.anuncio.url_final}`
+        : x.substituir
         ? `Trocar o anúncio: criar 1 anúncio novo ATIVO em cada grupo e pausar os anúncios atuais, levando para ${x.anuncio.url_final}`
         : `Criar 1 anúncio novo (PAUSADO) em cada grupo que já existe, levando para ${x.anuncio.url_final}`;
       x.detalhes = txtAnuncio(x.anuncio).replace(/^  /gm, "") + (x.exceto.length ? `\nNão entra nos grupos: ${x.exceto.join(", ")}` : "");
@@ -494,7 +497,9 @@ function normalizarExtra(it, est) {
       x.extensoes = !!it.extensoes;
       x.ativar_campanha = !!it.ativar_campanha;
       x.pausar_grupos = lista(it.pausar_grupos, 30);
-      if (!x.grupos.length && !x.anuncios_url.length && !x.pausar_url.length && !x.extensoes && !x.ativar_campanha && !x.pausar_grupos.length) throw new Error("Nada para publicar.");
+      x.pausar_campanha = !!it.pausar_campanha;
+      if (!x.grupos.length && !x.anuncios_url.length && !x.pausar_url.length && !x.extensoes && !x.ativar_campanha && !x.pausar_grupos.length && !x.pausar_campanha) throw new Error("Nada para publicar.");
+      if (x.pausar_campanha) { x.descricao = "Pausar a campanha inteira (fica salva e pode ser reativada quando quiser)"; break; }
       x.descricao = (x.pausar_grupos.length && !x.grupos.length && !x.anuncios_url.length && !x.extensoes && !x.ativar_campanha ? "" : "Publicar: ") + [x.ativar_campanha && "ativar a campanha", x.grupos.length && `ativar os grupos ${x.grupos.map((g) => `“${g}”`).join(", ")}`,
         x.pausar_grupos.length && `pausar ${x.pausar_grupos.length > 1 ? "os grupos" : "o grupo"} ${x.pausar_grupos.map((g) => `“${g}”`).join(", ")}`,
         x.anuncios_url.length && `ativar os anúncios pausados que levam para ${x.anuncios_url.join(", ")}`,
@@ -524,7 +529,7 @@ async function operacoesExtra(env, campanhaId, it, est) {
       const fora = new Set(it.exceto.map((n) => n.toLowerCase()));
       for (const [gid, nome] of Object.entries(est.grupos)) {
         if (fora.has(String(nome).toLowerCase())) continue;
-        ops.push({ adGroupAdOperation: { create: { adGroup: `customers/${cid}/adGroups/${gid}`, status: it.substituir ? "ENABLED" : "PAUSED", ad: { finalUrls: [it.anuncio.url_final], responsiveSearchAd: rsa(it.anuncio) } } } });
+        ops.push({ adGroupAdOperation: { create: { adGroup: `customers/${cid}/adGroups/${gid}`, status: it.substituir || it.ativo ? "ENABLED" : "PAUSED", ad: { finalUrls: [it.anuncio.url_final], responsiveSearchAd: rsa(it.anuncio) } } } });
         if (it.substituir) {
           const atuais = await gaql(env, `SELECT ad_group_ad.resource_name FROM ad_group_ad WHERE ad_group.id = ${gid} AND ad_group_ad.status = 'ENABLED'`);
           atuais.forEach((a) => ops.push({ adGroupAdOperation: { update: { resourceName: a.adGroupAd.resourceName, status: "PAUSED" }, updateMask: "status" } }));
@@ -677,6 +682,7 @@ async function operacoesExtra(env, campanhaId, it, est) {
     case "lance_cliques":
       return [{ campaignOperation: { update: { resourceName: camp, targetSpend: { cpcBidCeilingMicros: micros(it.cpc_max) } }, updateMask: "target_spend.cpc_bid_ceiling_micros" } }];
     case "publicar": {
+      if (it.pausar_campanha) return [{ campaignOperation: { update: { resourceName: camp, status: "PAUSED" }, updateMask: "status" } }];
       if (it.ativar_campanha) ops.push({ campaignOperation: { update: { resourceName: camp, status: "ENABLED" }, updateMask: "status" } });
       if ((it.pausar_grupos || []).length) {
         const pausar = new Set(it.pausar_grupos.map((g) => g.toLowerCase()));

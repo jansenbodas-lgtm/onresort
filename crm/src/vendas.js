@@ -30,7 +30,7 @@ async function ensure(db) {
   if (vendasOk) return;
   await db.batch(SCHEMA_VENDAS.map((s) => db.prepare(s)));
   // colunas novas em tabelas que já existem
-  for (const col of ["corretor TEXT", "pais TEXT", "representante TEXT"]) { try { await db.prepare(`ALTER TABLE vendas ADD COLUMN ${col}`).run(); } catch {} }
+  for (const col of ["corretor TEXT", "pais TEXT", "representante TEXT", "canal TEXT", "regiao TEXT", "sexo TEXT", "profissao TEXT", "autonomos TEXT"]) { try { await db.prepare(`ALTER TABLE vendas ADD COLUMN ${col}`).run(); } catch {} }
   vendasOk = true;
 }
 const now = () => new Date().toISOString();
@@ -123,7 +123,7 @@ export async function aniversariantes(db, dias = 7) {
 }
 
 /* ---------- API ---------- */
-const CAMPOS = ["corretor", "empreendimento", "nome", "email", "telefone", "aniversario", "cpf", "endereco", "data_venda", "unidade", "valor_venda", "comissao_pct", "valor_comissao", "status", "observacoes", "pais", "representante"];
+const CAMPOS = ["corretor", "empreendimento", "nome", "email", "telefone", "aniversario", "cpf", "endereco", "data_venda", "unidade", "valor_venda", "comissao_pct", "valor_comissao", "status", "observacoes", "pais", "representante", "canal", "regiao", "sexo", "profissao", "autonomos"];
 function valores(b, atual = {}) {
   const row = {};
   for (const k of CAMPOS) {
@@ -134,6 +134,7 @@ function valores(b, atual = {}) {
     else if (k === "aniversario") row[k] = aniv(b[k]);
     else if (k === "status") row[k] = ["ativa", "distratada"].includes(b[k]) ? b[k] : "ativa";
     else if (k === "corretor") row[k] = CORRETORES[b[k]] ? b[k] : null;
+    else if (k === "autonomos") row[k] = autonomos(b[k]);
     else row[k] = clean(b[k], k === "observacoes" || k === "endereco" ? 2000 : k === "representante" ? 500 : 160);
   }
   // comissão calculada pelo percentual quando o valor não foi informado
@@ -143,6 +144,19 @@ function valores(b, atual = {}) {
   const vazio = !("valor_comissao" in b) || row.valor_comissao == null;
   if (vazio && p != null && venda != null && ("comissao_pct" in row || "valor_venda" in row)) row.valor_comissao = Math.round(venda * p) / 100;
   return row;
+}
+// outros autônomos do PV (para o relatório de comissões): [{nome, bruto, liquido, venc:[{data, valor}]}]
+// valores em venc já são o líquido de cada um; venc com data até hoje conta como recebido
+function autonomos(v) {
+  if (v == null || v === "") return null;
+  let a = v;
+  if (typeof a === "string") { try { a = JSON.parse(a); } catch { return null; } }
+  if (!Array.isArray(a)) return null;
+  const out = a.slice(0, 20).map((x) => ({
+    nome: clean(x && x.nome, 80), bruto: money(x && x.bruto), liquido: money(x && x.liquido),
+    venc: (Array.isArray(x && x.venc) ? x.venc : []).slice(0, 24).map((p) => ({ data: dataISO(p && p.data), valor: money(p && p.valor) })).filter((p) => p.data && p.valor != null)
+  })).filter((x) => x.nome);
+  return out.length ? JSON.stringify(out) : null;
 }
 async function obter(db, id) {
   const v = await db.prepare("SELECT * FROM vendas WHERE id = ?").bind(id).first();

@@ -8,6 +8,8 @@
 // - /api/empreendimentos   lista e cadastro de empreendimentos (com login)
 import ADMIN_HTML from "./admin.html";
 import VENDAS_HTML from "./vendas.html";
+import ANTIGOS_HTML from "./antigos.html";
+import { handleAntigos } from "./antigos.js";
 import { handleVendas, copiarParaVendas, aniversariantes, avisosAniversario } from "./vendas.js";
 import { sendLead as metaLead, sendStage as metaStage, metaEnabled, STAGE_EVENT } from "./meta.js";
 import { metaAdsEnabled, relatorioMeta, analiseMeta, listarSugestoesMeta, criarSugestaoMeta, aplicarSugestaoMeta, recusarSugestaoMeta } from "./metaads.js";
@@ -980,6 +982,8 @@ async function handleApi(request, env, url, ctx) {
   if (parts[0] === "google" && parts[1] === "relatorio") return googleRelatorio(url, env);
   if (parts[0] === "meta") return handleMeta(parts, m, request, env, url);
   if (parts[0] === "vendas") return handleVendas(parts, m, request, env, readBody, json);
+  // Campanhas antigas: área separada, sem eventos de anúncio
+  if (parts[0] === "antigos") return handleAntigos(parts, m, request, env, readBody, json);
   if (parts[0] === "google" && parts[1] === "sugestoes") {
     if (!googleEnabled(env)) return json({ ok: false, error: "Google Ads não configurado no Worker crm." });
     try {
@@ -1062,6 +1066,12 @@ export default {
     if (url.pathname === "/vendas" || url.pathname === "/vendas/") {
       if (!isAdmin(request, env)) return unauthorized();
       return new Response(VENDAS_HTML, {
+        headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" }
+      });
+    }
+    if (url.pathname === "/antigos" || url.pathname === "/antigos/") {
+      if (!isAdmin(request, env)) return unauthorized();
+      return new Response(ANTIGOS_HTML, {
         headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" }
       });
     }

@@ -123,7 +123,8 @@ export async function handleAntigos(parts, m, request, env, readBody, json) {
     if (!row.followup) row.followup_time = null;
     // avisa se o telefone já existe aqui ou no CRM principal; "forcar" cadastra mesmo assim
     const k = chaveTel(row.tel);
-    if (k && !b.forcar) {
+    if (!k) return json({ ok: false, error: "Informe o telefone com DDD." }, 400);
+    if (!b.forcar) {
       const aqui = await db.prepare("SELECT id, nome, estagio FROM antigos WHERE substr(tel_digitos, -8) = ? LIMIT 1").bind(k).first();
       if (aqui) return json({ ok: false, duplicado: true, error: `Este telefone já está em Campanhas antigas: ${aqui.nome} (${NOME_ETAPA[aqui.estagio] || aqui.estagio}).` }, 409);
       const { results: principais } = await db.prepare("SELECT nome, telefone, telefone_digitos FROM leads").all();

@@ -202,7 +202,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <span class="sp"></span>
   <a class="btn btn-g" href="/">← CRM de leads (campanhas novas)</a>
   <button class="btn btn-g" id="reload">Atualizar</button>
-  <button class="btn btn-o" id="novo">+ Novo Lead</button>
+  <button class="btn btn-o" id="novo">+ Novo lead</button>
 </header>
 <div class="toolbar">
   <input type="search" id="q" placeholder="Buscar nome, telefone ou produto (em todas as etapas)">
@@ -248,7 +248,7 @@ function render(){var L=filtrados();
   $("#kpis").innerHTML=[["Leads antigos",L.length],["Follow-ups atrasados",L.filter(atrasado).length],["Visitou",L.filter(function(l){return l.estagio==="quente"}).length],["Contrato assinado",L.filter(function(l){return l.estagio==="fechado"}).length]]
     .map(function(k){return'<div class="kpi"><b>'+k[1]+'</b><span>'+k[0]+'</span></div>'}).join("");
   $("#board").innerHTML=ETAPAS.map(function(e){var C=L.filter(function(l){return l.estagio===e.id}).sort(ordem);
-    return'<section class="col" data-st="'+e.id+'" style="--c:'+COR[e.id]+'"><div class="col-h"><b>'+EMO[e.id]+' '+esc(e.nome)+'</b><span class="n">'+C.length+'</span>'+(COMP.indexOf(e.id)>-1?'<span class="sum">Rafael e Carla</span>':'')+'</div><div class="cards">'+
+    return'<section class="col" data-st="'+e.id+'" style="--c:'+COR[e.id]+'"><div class="col-h"><b>'+EMO[e.id]+' '+esc(e.nome)+'</b><span class="n">'+C.length+'</span>'+(COMP.indexOf(e.id)>-1?'<span class="sum">Rafael e Carla</span>':'')+'<button class="col-add" data-add="'+e.id+'" aria-label="Adicionar lead em '+esc(e.nome)+'">+</button></div><div class="cards">'+
       C.map(function(l){var at=atrasado(l);return'<div class="card" draggable="true" data-id="'+l.id+'"><div class="nm">'+(at?'<span class="dot" style="background:var(--red)"></span>':'')+esc(l.nome)+'</div><div class="meta">'+esc(l.tel||"sem telefone")+(l.produto?" · "+esc(l.produto):"")+'</div><div class="tags">'+(l.origem?'<span class="tag">'+esc(l.origem)+(l.parceiro?" · "+esc(l.parceiro):"")+'</span>':'')+'<span class="tag">'+(usr(l)==="carla"?"👩 Carla":"🧑 Rafael")+'</span></div>'+(l.followup?'<div class="fu'+(at?" atr":"")+'">📅 '+dt(l.followup)+(l.followup_time?" "+esc(l.followup_time):"")+(at?" · atrasado":"")+'</div>':'')+'</div>'}).join("")+'</div></section>'}).join("")}
 function opts(sel,lista,prim){var v=$(sel).value;$(sel).innerHTML='<option value="">'+prim+'</option>'+lista.map(function(x){return'<option'+(x===v?" selected":"")+'>'+esc(x)+'</option>'}).join("")}
 function uniq(base,k){var u={};base.forEach(function(x){u[x]=1});leads.forEach(function(l){if(l[k])u[l[k]]=1});return Object.keys(u)}
@@ -288,33 +288,31 @@ $("#drawer").addEventListener("click",function(e){var b=e.target.closest("button
   if(b.id==="nAdd"){var t=$("#nota").value.trim();if(!t)return;api("/api/antigos/"+cur.id+"/notas",{method:"POST",body:{texto:t}}).then(function(d){atualiza(d.lead);toast("Interação registrada")}).catch(function(err){toast(err.message)})}});
 $("#ov").onclick=closeL;document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!$("#drawer").hidden)closeL()});
 /* Novo lead */
-function novoL(){var d=$("#dlgNovo");
-  d.innerHTML='<h3>Novo Lead</h3><form id="fN" class="grid">'+
+function novoL(st){var d=$("#dlgNovo");
+  d.innerHTML='<h3>Novo lead</h3><form id="fN" class="grid">'+
     '<label class="f full"><span>Nome *</span><input name="nome" required maxlength="160"></label>'+
-    '<label class="f"><span>Telefone</span><input name="tel" type="tel"></label>'+
+    '<label class="f"><span>Telefone *</span><input name="tel" type="tel" required></label>'+
     '<label class="f"><span>E-mail</span><input name="email" type="email"></label>'+
-    '<label class="f"><span>Etapa</span><select name="estagio">'+ETAPAS.map(function(e){return'<option value="'+e.id+'">'+EMO[e.id]+' '+esc(e.nome)+'</option>'}).join("")+'</select></label>'+
+    '<label class="f"><span>Etapa</span><select name="estagio">'+ETAPAS.map(function(e){return'<option value="'+e.id+'"'+(e.id===(st||"novo")?" selected":"")+'>'+EMO[e.id]+' '+esc(e.nome)+'</option>'}).join("")+'</select></label>'+
     '<label class="f"><span>Responsável</span><select name="usuario"><option value="rafael">Rafael</option><option value="carla"'+($("#fUsr").value==="carla"?" selected":"")+'>Carla</option></select></label>'+
     '<label class="f"><span>Origem</span>'+sel("origem",ORIGENS,"","—")+'</label>'+
-    '<label class="f"><span>Corretor parceiro</span><input name="parceiro"></label>'+
     '<label class="f"><span>Produto</span>'+sel("produto",PRODUTOS,"","Sem preferência")+'</label>'+
-    '<label class="f"><span>Orçamento</span><input name="orcamento"></label>'+
-    '<label class="f"><span>Follow-up</span><input type="date" name="followup"></label>'+
-    '<label class="f"><span>Horário</span><input type="time" name="followup_time" value="09:00"></label>'+
-    '<label class="f full"><span>Nota</span><textarea name="nota"></textarea></label>'+
     '<div class="f full outros" id="nErr" role="alert" hidden></div>'+
     '<div class="f full" style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn btn-l" id="nX">Cancelar</button><button class="btn btn-o" id="nOk">Cadastrar</button></div></form>';
   var f=$("#fN"),ok=$("#nOk"),er=$("#nErr"),forcar=false;
   $("#nX").onclick=function(){d.close()};
   f.elements.tel.oninput=function(){forcar=false;er.hidden=true;ok.textContent="Cadastrar"};
-  f.onsubmit=function(e){e.preventDefault();if(ok.disabled)return;var body={forcar:forcar};$$("input,select,textarea",f).forEach(function(i){body[i.name]=i.value});ok.disabled=true;
-    api("/api/antigos",{method:"POST",body:body}).then(function(r){leads.unshift(r.lead);d.close();render();openL(r.lead.id);toast("Lead cadastrado")})
+  f.onsubmit=function(e){e.preventDefault();if(ok.disabled)return;var body={forcar:forcar};$$("input,select",f).forEach(function(i){body[i.name]=i.value});ok.disabled=true;
+    api("/api/antigos",{method:"POST",body:body}).then(function(r){leads.unshift(r.lead);d.close();
+      // se algum filtro esconderia o lead novo, limpa os filtros para ele aparecer na coluna
+      if(!filtrados().some(function(l){return l.id===r.lead.id})){$("#q").value="";["#fUsr","#fProd","#fOri"].forEach(function(s){$(s).value=""});$("#fAtr").checked=false}
+      render();toast("Lead cadastrado em "+nomeE(r.lead.estagio))})
       .catch(function(x){er.textContent=x.message;er.hidden=false;ok.disabled=false;if(x.duplicado){forcar=true;ok.textContent="Cadastrar mesmo assim"}})};
   d.showModal()}
 $("#novo").onclick=function(){if(!ETAPAS.length)return toast("Aguarde os leads carregarem");novoL()};
 /* Quadro: abrir e arrastar entre etapas */
 var drag=null;
-$("#board").addEventListener("click",function(e){var c=e.target.closest(".card");if(c)openL(c.dataset.id)});
+$("#board").addEventListener("click",function(e){var a=e.target.closest("[data-add]");if(a)return novoL(a.dataset.add);var c=e.target.closest(".card");if(c)openL(c.dataset.id)});
 $("#board").addEventListener("dragstart",function(e){var c=e.target.closest(".card");if(!c)return;drag=c.dataset.id;c.classList.add("drag")});
 $("#board").addEventListener("dragend",function(e){var c=e.target.closest(".card");if(c)c.classList.remove("drag");$$(".col.over").forEach(function(x){x.classList.remove("over")})});
 $("#board").addEventListener("dragover",function(e){var c=e.target.closest(".col");if(!c||!drag)return;e.preventDefault();$$(".col.over").forEach(function(x){if(x!==c)x.classList.remove("over")});c.classList.add("over")});

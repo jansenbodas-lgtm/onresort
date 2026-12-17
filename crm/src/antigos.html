@@ -202,6 +202,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
   <span class="sp"></span>
   <a class="btn btn-g" href="/">← CRM de leads (campanhas novas)</a>
   <button class="btn btn-g" id="reload">Atualizar</button>
+  <button class="btn btn-o" id="novo">+ Novo Lead</button>
 </header>
 <div class="toolbar">
   <input type="search" id="q" placeholder="Buscar nome, telefone ou produto (em todas as etapas)">
@@ -215,6 +216,7 @@ dialog h3{margin:0 0 12px;font-weight:500}
 <main><div class="board" id="board"></div></main>
 <div class="ov" id="ov" hidden></div>
 <aside class="drawer" id="drawer" hidden></aside>
+<dialog id="dlgNovo"></dialog>
 <div class="toast" id="toast"></div>
 <script>
 (function(){"use strict";
@@ -228,7 +230,7 @@ var PRODUTOS=["In The Park","ITP2","We Barra","Cyrela Like","Orygem","Majestic",
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function toast(t){var e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(function(){e.classList.remove("on")},2200)}
 function api(p,o){o=o||{};if(o.body&&typeof o.body!=="string"){o.body=JSON.stringify(o.body);o.headers={"content-type":"application/json"}}
-  return fetch(p,Object.assign({cache:"no-store"},o)).then(function(r){return r.json().then(function(d){if(!r.ok||d.ok===false)throw new Error(d.error||("Erro "+r.status));return d})})}
+  return fetch(p,Object.assign({cache:"no-store"},o)).then(function(r){return r.json().then(function(d){if(!r.ok||d.ok===false){var er=new Error(d.error||("Erro "+r.status));er.duplicado=d.duplicado;throw er}return d})})}
 function nomeE(s){var e=ETAPAS.find(function(x){return x.id===s});return e?e.nome:s}
 function dt(s){if(!s)return"";var p=s.slice(0,10).split("-");return p[2]+"/"+p[1]+"/"+p[0]}
 function dth(s){if(!s)return"";var d=new Date(s);return isNaN(d)?s:d.toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"})}
@@ -285,6 +287,31 @@ $("#drawer").addEventListener("click",function(e){var b=e.target.closest("button
   if(b.id==="lSave"){var body={};$$("input,select",$("#fL")).forEach(function(i){body[i.name]=i.value});patch(cur.id,body,"Lead atualizado");return}
   if(b.id==="nAdd"){var t=$("#nota").value.trim();if(!t)return;api("/api/antigos/"+cur.id+"/notas",{method:"POST",body:{texto:t}}).then(function(d){atualiza(d.lead);toast("Interação registrada")}).catch(function(err){toast(err.message)})}});
 $("#ov").onclick=closeL;document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!$("#drawer").hidden)closeL()});
+/* Novo lead */
+function novoL(){var d=$("#dlgNovo");
+  d.innerHTML='<h3>Novo Lead</h3><form id="fN" class="grid">'+
+    '<label class="f full"><span>Nome *</span><input name="nome" required maxlength="160"></label>'+
+    '<label class="f"><span>Telefone</span><input name="tel" type="tel"></label>'+
+    '<label class="f"><span>E-mail</span><input name="email" type="email"></label>'+
+    '<label class="f"><span>Etapa</span><select name="estagio">'+ETAPAS.map(function(e){return'<option value="'+e.id+'">'+EMO[e.id]+' '+esc(e.nome)+'</option>'}).join("")+'</select></label>'+
+    '<label class="f"><span>Responsável</span><select name="usuario"><option value="rafael">Rafael</option><option value="carla"'+($("#fUsr").value==="carla"?" selected":"")+'>Carla</option></select></label>'+
+    '<label class="f"><span>Origem</span>'+sel("origem",ORIGENS,"","—")+'</label>'+
+    '<label class="f"><span>Corretor parceiro</span><input name="parceiro"></label>'+
+    '<label class="f"><span>Produto</span>'+sel("produto",PRODUTOS,"","Sem preferência")+'</label>'+
+    '<label class="f"><span>Orçamento</span><input name="orcamento"></label>'+
+    '<label class="f"><span>Follow-up</span><input type="date" name="followup"></label>'+
+    '<label class="f"><span>Horário</span><input type="time" name="followup_time" value="09:00"></label>'+
+    '<label class="f full"><span>Nota</span><textarea name="nota"></textarea></label>'+
+    '<div class="f full outros" id="nErr" role="alert" hidden></div>'+
+    '<div class="f full" style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn btn-l" id="nX">Cancelar</button><button class="btn btn-o" id="nOk">Cadastrar</button></div></form>';
+  var f=$("#fN"),ok=$("#nOk"),er=$("#nErr"),forcar=false;
+  $("#nX").onclick=function(){d.close()};
+  f.elements.tel.oninput=function(){forcar=false;er.hidden=true;ok.textContent="Cadastrar"};
+  f.onsubmit=function(e){e.preventDefault();if(ok.disabled)return;var body={forcar:forcar};$$("input,select,textarea",f).forEach(function(i){body[i.name]=i.value});ok.disabled=true;
+    api("/api/antigos",{method:"POST",body:body}).then(function(r){leads.unshift(r.lead);d.close();render();openL(r.lead.id);toast("Lead cadastrado")})
+      .catch(function(x){er.textContent=x.message;er.hidden=false;ok.disabled=false;if(x.duplicado){forcar=true;ok.textContent="Cadastrar mesmo assim"}})};
+  d.showModal()}
+$("#novo").onclick=function(){if(!ETAPAS.length)return toast("Aguarde os leads carregarem");novoL()};
 /* Quadro: abrir e arrastar entre etapas */
 var drag=null;
 $("#board").addEventListener("click",function(e){var c=e.target.closest(".card");if(c)openL(c.dataset.id)});

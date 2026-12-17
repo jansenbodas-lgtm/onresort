@@ -108,13 +108,36 @@ async function importar(db, docs) {
 export async function handleAntigos(parts, m, request, env, readBody, json) {
   const db = env.DB;
   await ensure(db);
-  // /api/antigos, /api/antigos/importar, /api/antigos/:id, /api/antigos/:id/notas
+  // /api/antigos (GET lista, POST novo lead), /api/antigos/importar, /api/antigos/:id, /api/antigos/:id/notas
   if (parts.length === 1 && m === "GET") {
     const { results: leads } = await db.prepare("SELECT * FROM antigos ORDER BY captado_em DESC, id DESC").all();
     const { results: hist } = await db.prepare("SELECT * FROM antigos_hist ORDER BY data, id").all();
     const por = {};
     hist.forEach((h) => (por[h.antigo_id] = por[h.antigo_id] || []).push(h));
     return json({ ok: true, etapas: ETAPAS_ANTIGAS.map((s) => ({ id: s, nome: NOME_ETAPA[s] })), leads: leads.map((l) => ({ ...l, historico: por[l.id] || [] })) });
+  }
+  if (parts.length === 1 && m === "POST") {
+    const b = await readBody(request);
+    let row;
+    try { row = valores({ estagio: "novo", usuario: "rafael", ...b, nome: b.nome }); } catch (e) { return json({ ok: false, error: e.message }, 400); }
+    if (!row.followup) row.followup_time = null;
+    // avisa se o telefone já existe aqui ou no CRM principal; "forcar" cadastra mesmo assim
+    const k = chaveTel(row.tel);
+    if (k && !b.forcar) {
+      const aqui = await db.prepare("SELECT id, nome, estagio FROM antigos WHERE substr(tel_digitos, -8) = ? LIMIT 1").bind(k).first();
+      if (aqui) return json({ ok: false, duplicado: true, error: `Este telefone já está em Campanhas antigas: ${aqui.nome} (${NOME_ETAPA[aqui.estagio] || aqui.estagio}).` }, 409);
+      const { results: principais } = await db.prepare("SELECT nome, telefone, telefone_digitos FROM leads").all();
+      const la = principais.find((l) => chaveTel(l.telefone_digitos || l.telefone) === k);
+      if (la) return json({ ok: false, duplicado: true, error: `Este telefone já está no CRM de campanhas novas: ${la.nome}.` }, 409);
+    }
+    const t = now(), nota = clean(b.nota, 4000);
+    const cols = [...Object.keys(row), "captado_em", "created_at", "updated_at"];
+    const r = await db.prepare(`INSERT INTO antigos (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`).bind(...Object.values(row), t, t, t).run();
+    const novo = r.meta.last_row_id;
+    const ops = [db.prepare("INSERT INTO antigos_hist (antigo_id, data, tipo, texto) VALUES (?, ?, 'sistema', ?)").bind(novo, t, "Lead cadastrado manualmente")];
+    if (nota) ops.push(db.prepare("INSERT INTO antigos_hist (antigo_id, data, tipo, texto) VALUES (?, ?, 'nota', ?)").bind(novo, t, nota));
+    await db.batch(ops);
+    return json({ ok: true, lead: await obter(db, novo) }, 201);
   }
   if (parts[1] === "importar" && m === "POST") {
     const b = await readBody(request);

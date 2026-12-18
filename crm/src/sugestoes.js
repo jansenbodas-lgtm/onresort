@@ -20,7 +20,7 @@
 //   criar_grupo         { nome, cpc?, palavras: [...], negativas?: [...], anuncio: { titulos, descricoes, url_final, caminho1?, caminho2? } }
 //   novo_anuncio        { anuncio, exceto?: [nomes de grupos], grupos?: [só estes grupos] }   1 anúncio novo em cada grupo que já existe
 //   adicionar_locais    { locais: ["São Paulo", ...] }            soma às regiões atuais
-//   extensoes           { sitelinks: [{ texto, d1, d2, url }], destaques: [...], snippet: { cabecalho, valores }, telefone }
+//   extensoes           { sitelinks: [{ texto, d1, d2, url }], destaques: [...], snippet: { cabecalho, valores }, telefone, grupo?: nome (só nesse conjunto, ativas) }
 //   sufixo_url          { sufixo }                                sufixo do URL final da campanha (UTMs)
 //   lance_cliques       { cpc_max }                               Maximizar cliques com CPC máximo
 //   publicar            { grupos: [nomes], anuncios_url: [urls], pausar_url: [urls], extensoes: true }
@@ -437,7 +437,10 @@ function normalizarExtra(it, est) {
       if (x.telefone && !/^\d{10,11}$/.test(x.telefone)) throw new Error("Telefone inválido.");
       const partes = [x.sitelinks.length && `${x.sitelinks.length} sitelink(s)`, x.destaques.length && `${x.destaques.length} frase(s) de destaque`, x.snippet && `snippet “${x.snippet.cabecalho}”`, x.telefone && "telefone"].filter(Boolean);
       if (!partes.length) throw new Error("Informe ao menos uma extensão.");
-      x.descricao = `Criar extensões na campanha (PAUSADAS): ${partes.join(", ")}`;
+      // grupo: extensões só daquele conjunto (já ATIVAS); sem grupo: na campanha (PAUSADAS, "publicar" ativa)
+      x.grupo = curto(it.grupo, 80);
+      if (x.grupo && est && est.grupos && !nomesGrupos.includes(x.grupo.toLowerCase())) throw new Error(`Grupo não encontrado na campanha: ${x.grupo}`);
+      x.descricao = x.grupo ? `Criar extensões ATIVAS só no grupo “${x.grupo}”: ${partes.join(", ")}` : `Criar extensões na campanha (PAUSADAS): ${partes.join(", ")}`;
       x.detalhes = [x.sitelinks.map((s) => `Sitelink: ${s.texto}${s.d1 ? ` — ${s.d1} / ${s.d2}` : ""} → ${s.url}`).join("\n"),
         x.destaques.length && `Destaques: ${x.destaques.join(" · ")}`, x.snippet && `Snippet ${x.snippet.cabecalho}: ${x.snippet.valores.join(", ")}`,
         x.telefone && `Telefone: (${x.telefone.slice(0, 2)}) ${x.telefone.slice(2)}`].filter(Boolean).join("\n");
@@ -554,11 +557,17 @@ async function operacoesExtra(env, campanhaId, it, est) {
       return ops;
     }
     case "extensoes": {
-      let n = 0;
+      let n = 0, grupoRn = null;
+      if (it.grupo) {
+        const gid = Object.keys(est.grupos).find((k) => String(est.grupos[k]).toLowerCase() === it.grupo.toLowerCase());
+        if (!gid) throw new Error(`Grupo não encontrado na campanha: ${it.grupo}`);
+        grupoRn = `customers/${cid}/adGroups/${gid}`;
+      }
       const liga = (asset, fieldType) => {
         const rn = `customers/${cid}/assets/-${++n}`;
         ops.push({ assetOperation: { create: { resourceName: rn, ...asset } } });
-        ops.push({ campaignAssetOperation: { create: { campaign: camp, asset: rn, fieldType, status: "PAUSED" } } });
+        if (grupoRn) ops.push({ adGroupAssetOperation: { create: { adGroup: grupoRn, asset: rn, fieldType, status: "ENABLED" } } });
+        else ops.push({ campaignAssetOperation: { create: { campaign: camp, asset: rn, fieldType, status: "PAUSED" } } });
       };
       it.sitelinks.forEach((s) => liga({ finalUrls: [s.url], sitelinkAsset: Object.assign({ linkText: s.texto }, s.d1 ? { description1: s.d1, description2: s.d2 } : {}) }, "SITELINK"));
       it.destaques.forEach((t) => liga({ calloutAsset: { calloutText: t } }, "CALLOUT"));

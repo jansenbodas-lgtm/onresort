@@ -34,8 +34,8 @@ const DIA_PT = { MONDAY: "seg", TUESDAY: "ter", WEDNESDAY: "qua", THURSDAY: "qui
 const MATCH = ["EXACT", "PHRASE", "BROAD"];
 const MATCH_PT = { EXACT: "exata", PHRASE: "frase", BROAD: "ampla" };
 const TIPOS = ["adicionar_palavras", "pausar_palavra", "negativas_campanha", "presenca", "cpa_desejado", "orcamento", "horario", "criar_campanha", "renda_familiar",
-  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes", "conversoes_principal"];
-const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes", "conversoes_principal"];
+  "criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes", "conversoes_principal", "exclusao_dados"];
+const TIPOS_EXTRA = ["criar_grupo", "novo_anuncio", "adicionar_locais", "extensoes", "sufixo_url", "lance_cliques", "publicar", "presenca_interesse", "publicos_observacao", "idiomas", "horario_24h", "parcela_impressoes", "conversoes_principal", "exclusao_dados"];
 const IDIOMAS = { pt: ["1014", "Português"], en: ["1000", "Inglês"], es: ["1003", "Espanhol"], zh_CN: ["1017", "Chinês (simplificado)"], zh_TW: ["1018", "Chinês (tradicional)"], fr: ["1002", "Francês"], it: ["1004", "Italiano"], de: ["1001", "Alemão"] };
 export const RENDA = {
   INCOME_RANGE_90_UP: "10% mais ricos", INCOME_RANGE_80_90: "11–20%", INCOME_RANGE_70_80: "21–30%", INCOME_RANGE_60_70: "31–40%",
@@ -498,6 +498,17 @@ function normalizarExtra(it, est) {
       if (est && est.lance && est.lance !== "TARGET_IMPRESSION_SHARE") throw new Error("A campanha não usa Parcela de impressões desejada.");
       x.descricao = `Parcela de impressões desejada: ${x.topo_pct}% no topo absoluto (1º lugar), CPC máximo ${brl(x.cpc_teto)}`;
       break;
+    case "exclusao_dados": {
+      const ok = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d + "T00:00:00Z"));
+      x.inicio = String(it.inicio || "").trim(); x.fim = String(it.fim || "").trim();
+      if (!ok(x.inicio) || !ok(x.fim) || x.fim < x.inicio) throw new Error("Período da exclusão de dados inválido (use AAAA-MM-DD).");
+      const dias = (Date.parse(x.fim + "T00:00:00Z") - Date.parse(x.inicio + "T00:00:00Z")) / 864e5 + 1;
+      if (dias > 14) throw new Error("A exclusão de dados deve ter no máximo 14 dias (o Google recomenda períodos curtos).");
+      const br = (d) => d.split("-").reverse().join("/");
+      x.nome = curto(it.nome || `Conversões falsas ${br(x.inicio)} a ${br(x.fim)}`, 100);
+      x.descricao = `Exclusão de dados: o lance automático passa a IGNORAR as conversões de ${br(x.inicio)} 00:00 a ${br(x.fim)} 23:59 nesta campanha (os relatórios continuam mostrando os números)`;
+      break;
+    }
     case "horario_24h":
       x.descricao = `Horário dos anúncios: ${est && est.nome ? (est.tem_horario ? "programação atual → " : "já está em ") : ""}24 h, todos os dias (remove a programação de horário)`;
       break;
@@ -698,6 +709,8 @@ async function operacoesExtra(env, campanhaId, it, est) {
       sch.forEach((c) => ops.push({ campaignCriterionOperation: { remove: c.campaignCriterion.resourceName } }));
       return ops;
     }
+    case "exclusao_dados":
+      return [{ biddingDataExclusionOperation: { create: { name: it.nome, scope: "CAMPAIGN", campaigns: [camp], startDateTime: `${it.inicio} 00:00:00`, endDateTime: `${it.fim} 23:59:59` } } }];
     case "lance_cliques":
       return [{ campaignOperation: { update: { resourceName: camp, targetSpend: { cpcBidCeilingMicros: micros(it.cpc_max) } }, updateMask: "target_spend.cpc_bid_ceiling_micros" } }];
     case "publicar": {

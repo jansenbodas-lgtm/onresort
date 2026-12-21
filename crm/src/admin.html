@@ -549,7 +549,9 @@ function empRows(){$("#empRows").innerHTML=EMPS.map(function(e){return'<tr data-
 /* Sugestões Google (aplicar só com confirmação) */
 var SUGST={pendente:"Pendente",aplicada:"Aplicada",parcial:"Aplicada em parte",recusada:"Recusada"};
 function sugBadge(L){var n=L.filter(function(s){return s.status==="pendente"}).length;var b=$("#sugN");b.textContent=n;b.hidden=!n}
-function sugListas(){return Promise.all([api("/api/google/sugestoes").catch(function(){return{sugestoes:[]}}),api("/api/meta/sugestoes").catch(function(){return{sugestoes:[]}})])
+var sugErros=[];
+function sugListas(){sugErros=[];var falha=function(pl){return function(e){sugErros.push(pl+": "+(e&&e.message||e));return{sugestoes:[]}}};
+  return Promise.all([api("/api/google/sugestoes").catch(falha("Google")),api("/api/meta/sugestoes").catch(falha("Meta"))])
   .then(function(r){var L=(r[0].sugestoes||[]).map(function(s){s.plat="google";return s}).concat((r[1].sugestoes||[]).map(function(s){s.plat="meta";return s}));
     L.sort(function(a,b){return((b.status==="pendente")-(a.status==="pendente"))||String(b.created_at).localeCompare(String(a.created_at))});return L})}
 function sugCount(){sugListas().then(sugBadge).catch(function(){})}
@@ -566,7 +568,9 @@ function sugHtml(s){var pend=s.status==="pendente";
   return h+'</div>'}
 function sugLoad(){$("#sugBody").innerHTML='<p class="small">Carregando…</p>';
   sugListas().then(function(L){sugBadge(L);
-    $("#sugBody").innerHTML=L.length?L.map(sugHtml).join(""):'<p class="small">Nenhuma sugestão ainda. Peça uma análise ao Claude: as sugestões dele aparecem aqui para você aplicar com um clique.</p>'})
+    var erros=sugErros.length?'<p class="small" style="color:var(--red)">Não consegui carregar as sugestões — '+sugErros.map(esc).join(" · ")+'</p>':"";
+    var html="";try{html=L.map(sugHtml).join("")}catch(e){erros+='<p class="small" style="color:var(--red)">Erro ao mostrar as sugestões: '+esc(e.message)+'</p>'}
+    $("#sugBody").innerHTML=erros+(html||(erros?"":'<p class="small">Nenhuma sugestão ainda. Peça uma análise ao Claude: as sugestões dele aparecem aqui para você aplicar com um clique.</p>'))})
   .catch(function(err){$("#sugBody").innerHTML='<p class="small" style="color:var(--red)">Erro: '+esc(err.message)+'</p>'})}
 $("#sugBody").addEventListener("click",function(e){var box=e.target.closest(".sug");if(!box)return;var id=box.dataset.sug,msg=$("[data-msg]",box),SB="/api/"+(box.dataset.plat==="meta"?"meta":"google")+"/sugestoes/",PL=box.dataset.plat==="meta"?"Meta":"Google";
   if(e.target.closest("[data-recusar]")){if(!confirm("Recusar esta sugestão? Nada será alterado no Google Ads."))return;

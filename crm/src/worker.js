@@ -907,7 +907,8 @@ async function acessosPortal(env, de, ate) {
   let results = [];
   try { ({ results } = await db.prepare("SELECT dia, tipo, slug, n FROM acessos WHERE dia >= ? AND dia <= ?").bind(de, ate).all()); }
   catch { results = []; } // tabela ainda não criada (nenhuma visita)
-  const zero = () => ({ visita: 0, pagina: 0, produto: 0, contato: 0, lead: 0 });
+  // form_prazo = respondeu "quando pretende comprar" · form_dados = começou a digitar nome/telefone · form_erro = tentou enviar com nome/telefone inválido
+  const zero = () => ({ visita: 0, pagina: 0, produto: 0, contato: 0, form_prazo: 0, form_dados: 0, form_erro: 0, lead: 0 });
   const totais = zero(), porDia = {}, rank = {}, rankDia = {};
   const somaRank = (alvo, r) => { (alvo[r.slug] || (alvo[r.slug] = { slug: r.slug, produto: 0, contato: 0, lead: 0 }))[r.tipo] += r.n; };
   for (const r of results) {

@@ -899,7 +899,7 @@ async function acessosSite(url, env) {
     }
     porSite.push(t);
   }
-  return json({ ...base, site: "", tipo: "todos", totais, serie, porSite, ranking: portal.ranking, rankingPorDia: portal.rankingPorDia, portal: portal.totais });
+  return json({ ...base, site: "", tipo: "todos", totais, serie, porSite, ranking: portal.ranking, rankingPorDia: portal.rankingPorDia, portal: portal.totais, funil: portal.funil });
 }
 
 async function acessosPortal(env, de, ate) {
@@ -920,8 +920,12 @@ async function acessosPortal(env, de, ate) {
   const ordena = (o) => Object.values(o).sort((a, b) => b.produto - a.produto || b.contato - a.contato || b.lead - a.lead);
   const serie = diasEntre(de, ate).map((d) => ({ dia: d, ...(porDia[d] || zero()) }));
   const rankingPorDia = Object.fromEntries(Object.entries(rankDia).map(([d, o]) => [d, ordena(o)]));
-  return { totais, serie, ranking: ordena(rank), rankingPorDia };
+  // funil do formulário: só dias desde que as etapas passaram a ser contadas, para os percentuais não misturarem períodos
+  const funil = { desde: FUNIL_DESDE, contato: 0, form_prazo: 0, form_dados: 0, form_erro: 0, lead: 0 };
+  for (const x of serie) if (x.dia >= FUNIL_DESDE) for (const k of ["contato", "form_prazo", "form_dados", "form_erro", "lead"]) funil[k] += x[k];
+  return { totais, serie, ranking: ordena(rank), rankingPorDia, funil };
 }
+const FUNIL_DESDE = "2026-12-21";
 
 /* ---------- Imovômetro do portal apartamentos (tabela "imo_sim": números de cada simulação, sem dados pessoais) ---------- */
 async function imovometroRelatorio(url, env) {

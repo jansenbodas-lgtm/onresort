@@ -149,7 +149,7 @@ export async function enviarEtapaGoogle(env, lead, nomeConversao, opts = {}) {
   const idade = (Date.now() - new Date(lead.created_at).getTime()) / 86400000;
   if (idade > MAX_DIAS_GCLID) return { ok: false, skipped: true, nome, motivo: "clique com mais de 90 dias" };
 
-  const conversionId = await idDaConversao(env, nome);
+  const conversionId = opts.conversionId || await idDaConversao(env, nome);
   if (!conversionId) return { ok: false, skipped: true, nome, motivo: `ação de conversão "${nome}" não existe no Google Ads` };
 
   const userIdentifiers = [];
@@ -161,7 +161,7 @@ export async function enviarEtapaGoogle(env, lead, nomeConversao, opts = {}) {
   const event = {
     adIdentifiers,
     eventTimestamp: dataISO(opts.quando),
-    transactionId: `crm-${lead.id}-${nome}`,
+    transactionId: opts.transactionId || `crm-${lead.id}-${nome}`,
     eventSource: "WEB"
   };
   if (opts.valor) { event.conversionValue = Number(opts.valor); event.currency = "BRL"; }

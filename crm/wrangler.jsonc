@@ -30,6 +30,9 @@
   "vars": {
     // conta do Google Ads (JBI) que recebe as conversões das etapas do CRM
     "GOOGLE_ADS_CUSTOMER_ID": "5221729215",
+    // ação de conversão que a tag do portal dispara no formulário (rótulo V25mCNft5-EcEIugh8so);
+    // o CRM repete o envio com o mesmo transaction_id. Vazio desliga.
+    "GOOGLE_LEAD_CONVERSAO_ID": "7721318103",
     // conta de anúncios da Meta (JANSEN&BODAS 1) do Relatório e das Sugestões Meta;
     // o acesso vem do Secret META_ADS_TOKEN (usuário do sistema com ads_read e ads_management)
     "META_AD_ACCOUNT_ID": "222356023978895",

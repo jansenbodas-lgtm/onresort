@@ -181,6 +181,28 @@ function googleInBackground(env, ctx, leadId, stage) {
     }
   })());
 }
+// Lead novo do portal: repete pelo servidor a conversão que a tag do site já dispara, para o Google
+// receber também os cliques de iPhone que chegam só com gbraid (a tag sozinha não os contou).
+// É a MESMA ação de conversão e o MESMO transaction_id da tag (event_id), então o Google conta uma vez só.
+// Vale para todos os leads do portal vindos de anúncio, não só iPhone: se a maioria dos IDs não
+// casar com a tag, o Google acusa contagem em excesso.
+function googleLeadPortal(env, ctx, leadId, eventId, origem) {
+  const conversionId = String(env.GOOGLE_LEAD_CONVERSAO_ID || "").replace(/\D/g, "");
+  if (!conversionId || !googleEnabled(env)) return;
+  if (!/^Portal apartamentos/.test(origem) || !/^lead_\d+_[a-z0-9]+$/.test(eventId || "")) return;
+  ctx.waitUntil((async () => {
+    try {
+      const lead = await env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(leadId).first();
+      if (!lead) return;
+      const r = await enviarEtapaGoogle(env, lead, "Lead do site", { conversionId, transactionId: eventId, quando: lead.created_at });
+      if (r.ok) await logActivity(env.DB, leadId, "google", "Google Ads: Lead do site enviado");
+      else if (r.error) await logActivity(env.DB, leadId, "google", `Google Ads: falha ao enviar Lead do site (${r.error})`);
+    } catch (err) {
+      console.error("google lead", err);
+      try { await logActivity(env.DB, leadId, "google", `Google Ads: falha ao enviar Lead do site (${err.message})`); } catch {}
+    }
+  })());
+}
 async function googleTeste(env) {
   if (!googleEnabled(env)) {
     return json({ ok: false, error: "Faltam os Secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET e GOOGLE_REFRESH_TOKEN no Worker crm." });
@@ -458,6 +480,7 @@ async function createLead(request, env, admin, ctx) {
   if (manual) await logActivity(env.DB, id, "meta", semMeta ? "Meta Ads: não envia (cadastro manual que não veio de anúncio do Meta)" : "Meta Ads: cadastro manual marcado como vindo de anúncio do Meta");
   notify(env, ctx, { id, duplicado: false, empreendimento: emp.nome, nome, telefone, email, interesse, objetivo: row.objetivo, origem });
   metaInBackground(env, ctx, id, (menv, lead) => metaLead(menv, lead, { eventId, novo: true, manual, sourceUrl }));
+  if (!manual) googleLeadPortal(env, ctx, id, eventId, origem);
   return json({ ok: true, id }, 201, CORS);
 }
 

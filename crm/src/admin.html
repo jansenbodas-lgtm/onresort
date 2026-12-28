@@ -299,7 +299,8 @@ dialog h3{margin:0 0 12px;font-weight:500}
 </dialog>
 <dialog id="dlgMeta" style="width:min(1100px,97vw)">
   <h3>Relatório Meta Ads × CRM</h3>
-  <div class="rel-top"><select id="metaDias"><option value="hoje">Hoje</option><option value="ontem">Ontem</option><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="90">Últimos 90 dias</option></select>
+  <div class="rel-top"><select id="metaDias"><option value="hoje">Hoje</option><option value="ontem">Ontem</option><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="90">Últimos 90 dias</option><option value="custom">Personalizado</option></select>
+    <span id="metaCustom" hidden><input type="date" id="metaDe" aria-label="De"> até <input type="date" id="metaAte" aria-label="Até"></span>
     <button class="btn btn-l" id="metaAtualizar">Atualizar agora</button><button class="btn btn-l" id="metaCopiar" title="Copia o relatório em texto para colar na conversa com o Claude">Copiar para análise</button>
     <span class="small" id="metaInfo"></span><span class="sp" style="flex:1"></span><button class="btn btn-l" id="metaClose">Fechar</button></div>
   <div id="metaBody"><p class="small">Carregando…</p></div>
@@ -653,10 +654,13 @@ var metaDados=null,metaSeq=0,GEN={male:"Homens",female:"Mulheres",unknown:"Não 
   POS={feed:"Feed",facebook_reels:"Reels (Facebook)",instagram_reels:"Reels (Instagram)",instagram_stories:"Stories (Instagram)",facebook_stories:"Stories (Facebook)",instagram_explore:"Explorar",instagram_explore_grid_home:"Explorar (grade)",marketplace:"Marketplace",video_feeds:"Vídeos no feed",right_hand_column:"Coluna direita",search:"Busca",instream_video:"Vídeo in-stream",an_classic:"Audience Network",messenger_inbox:"Messenger",instagram_profile_feed:"Perfil (Instagram)",facebook_profile_feed:"Perfil (Facebook)",threads_feed:"Threads"},
   PLAT={facebook:"Facebook",instagram:"Instagram",audience_network:"Audience Network",messenger:"Messenger",threads:"Threads"},STM={ACTIVE:"Ativa",PAUSED:"Pausada",CAMPAIGN_PAUSED:"Pausada",ARCHIVED:"Arquivada",WITH_ISSUES:"Com problemas",IN_PROCESS:"Em análise"};
 function metaTab(titulo,cols,rows){return'<h3 style="margin:16px 0 8px;font-size:16px">'+titulo+'</h3><div style="overflow:auto;max-height:34vh"><table class="rel-t"><thead><tr>'+cols.map(function(c){return'<th>'+c+'</th>'}).join("")+'</tr></thead><tbody>'+rows.join("")+'</tbody></table></div>'}
-function metaLoad(forcar){var seq=++metaSeq;metaDados=null;var pv=$("#metaDias").value;$("#metaBody").innerHTML='<p class="small">Consultando a Meta ('+esc(REL_NOME[pv]||"")+')…</p>';$("#metaInfo").textContent="";
-  var e=empAtual();api("/api/meta/relatorio?"+(/^\d+$/.test(pv)?"dias="+pv:"periodo="+pv)+(e?"&emp="+encodeURIComponent(e):"")+(forcar?"&atualizar=1":"")).then(function(d){
+function metaNome(){var v=$("#metaDias").value;if(v!=="custom")return REL_NOME[v]||"";var f=function(s){return s?s.split("-").reverse().join("/"):""},a=$("#metaDe").value,b=$("#metaAte").value||a;return"Personalizado: "+f(a)+(b&&b!==a?" a "+f(b):"")}
+function metaQ(){var pv=$("#metaDias").value;if(pv==="custom")return"periodo=custom&de="+encodeURIComponent($("#metaDe").value)+"&ate="+encodeURIComponent($("#metaAte").value||$("#metaDe").value);return/^\d+$/.test(pv)?"dias="+pv:"periodo="+pv}
+function metaLoad(forcar){var seq=++metaSeq;metaDados=null;var pv=$("#metaDias").value;$("#metaCustom").hidden=pv!=="custom";if(pv==="custom"&&!$("#metaDe").value){$("#metaBody").innerHTML='<p class="small">Escolha as datas do período.</p>';return}
+  $("#metaBody").innerHTML='<p class="small">Consultando a Meta ('+esc(metaNome())+')…</p>';$("#metaInfo").textContent="";
+  var e=empAtual();api("/api/meta/relatorio?"+metaQ()+(e?"&emp="+encodeURIComponent(e):"")+(forcar?"&atualizar=1":"")).then(function(d){
     if(seq!==metaSeq)return;if(!d.ok)throw new Error(d.error||"Falha");metaDados=d;var t=d.totais;
-    $("#metaInfo").textContent=(REL_NOME[pv]||"")+": "+(d.de===d.ate?dt(d.de+"T12:00:00",false):dt(d.de+"T12:00:00",false)+" a "+dt(d.ate+"T12:00:00",false))+" · atualizado "+new Date(d.atualizado_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+(e?" · leads de "+empNome(e):"");
+    $("#metaInfo").textContent=(REL_NOME[pv]||"Personalizado")+": "+(d.de===d.ate?dt(d.de+"T12:00:00",false):dt(d.de+"T12:00:00",false)+" a "+dt(d.ate+"T12:00:00",false))+" · atualizado "+new Date(d.atualizado_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+(e?" · leads de "+empNome(e):"");
     var k=[["Gasto",rs(t.custo)],["Cliques no link",t.cliques],["Leads (Meta)",t.leads_meta],["Custo por lead (Meta)",t.leads_meta?rs(t.custo/t.leads_meta):"—"],["Leads no CRM",t.leads],["Leads bons",t.qualificados],["Custo por lead bom",t.qualificados?rs(t.custo/t.qualificados):"—"],["Visitas",t.visitas],["Vendas",t.vendas]];
     var h='<div class="rel-kpis">'+k.map(function(x){return'<div><b>'+x[1]+'</b><span>'+x[0]+'</span></div>'}).join("")+'</div>';
     h+='<div class="small" style="margin-bottom:6px">“Leads (Meta)” = o que a Meta contou (pixel/formulário). “Leads no CRM” = leads que chegaram com o nome ou ID da campanha no link (parâmetro utm_campaign). “Leads bons” = Consegui falar ou além.</div>';
@@ -668,14 +672,15 @@ function metaLoad(forcar){var seq=++metaSeq;metaDados=null;var pv=$("#metaDias")
       h+=metaTab("Onde o anúncio apareceu",["Plataforma","Posição","Gasto","Cliques","Leads Meta","Custo/lead"],po.map(function(x){return'<tr><td>'+esc(PLAT[x.plataforma]||x.plataforma)+'</td><td style="text-align:left">'+esc(POS[x.posicao]||x.posicao)+'</td><td class="'+(x.custo>=30&&!x.leads_meta?"ruim":"")+'">'+rs(x.custo)+'</td><td>'+x.cliques+'</td><td class="'+(x.leads_meta?"bom":"")+'">'+x.leads_meta+'</td><td>'+(x.leads_meta?rs(x.custo/x.leads_meta):"—")+'</td></tr>'}))}
     if(!d.campanhas.length)h+='<p class="small">Nenhuma campanha com gasto neste período.</p>';
     $("#metaBody").innerHTML=h}).catch(function(err){if(seq!==metaSeq)return;$("#metaBody").innerHTML='<p class="small" style="color:var(--red)">Erro: '+esc(err.message)+'</p>'})}
-function metaTexto(d){var pv=$("#metaDias").value,L=["Relatório Meta Ads × CRM · "+(REL_NOME[pv]||"")+" ("+d.de+(d.de===d.ate?"":" a "+d.ate)+") · conta "+d.conta+(d.empreendimento?" · "+d.empreendimento:""),
+function metaTexto(d){var pv=$("#metaDias").value,L=["Relatório Meta Ads × CRM · "+metaNome()+" ("+d.de+(d.de===d.ate?"":" a "+d.ate)+") · conta "+d.conta+(d.empreendimento?" · "+d.empreendimento:""),
   "Totais: gasto "+rs(d.totais.custo)+", cliques "+d.totais.cliques+", leads Meta "+d.totais.leads_meta+", leads CRM "+d.totais.leads+", leads bons "+d.totais.qualificados+", visitas "+d.totais.visitas+", vendas "+d.totais.vendas,"","Campanha | id | status | gasto | cliques | leads Meta | leads CRM | leads bons | visitas | propostas | vendas"];
   d.campanhas.forEach(function(c){L.push([c.nome,c.id,c.status,rs(c.custo),c.cliques,c.leads_meta,c.leads,c.qualificados,c.visitas,c.propostas,c.vendas].join(" | "))});
   if(Array.isArray(d.publico)){L.push("","Idade | gênero | gasto | cliques | leads Meta");d.publico.forEach(function(x){L.push([x.idade,x.genero,rs(x.custo),x.cliques,x.leads_meta].join(" | "))})}
   if(Array.isArray(d.posicoes)){L.push("","Plataforma | posição | gasto | cliques | leads Meta");d.posicoes.forEach(function(x){L.push([x.plataforma,x.posicao,rs(x.custo),x.cliques,x.leads_meta].join(" | "))})}
   return L.join("\n")}
 $("#metaBtn").onclick=function(){$("#dlgMeta").showModal();metaLoad(false)};
-$("#metaDias").onchange=function(){metaLoad(false)};
+$("#metaDias").onchange=function(){if(this.value==="custom"&&!$("#metaDe").value){var hj=new Date().toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"});$("#metaAte").value=hj;$("#metaDe").value=new Date(new Date(hj+"T12:00:00").getTime()-29*864e5).toISOString().slice(0,10)}metaLoad(false)};
+$("#metaDe").onchange=function(){metaLoad(false)};$("#metaAte").onchange=function(){metaLoad(false)};
 $("#metaAtualizar").onclick=function(){metaLoad(true)};
 $("#metaClose").onclick=function(){$("#dlgMeta").close()};
 $("#metaCopiar").onclick=function(){if(!metaDados)return;var t=metaTexto(metaDados);(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast("Relatório copiado. Cole na conversa com o Claude.")}).catch(function(){prompt("Copie o texto:",t)})};

@@ -255,8 +255,18 @@ function periodoSP(url) {
   const periodo = url.searchParams.get("periodo");
   const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias") || "30", 10) || 30, 1), 90);
   let de, ate;
+  const dataOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "") && !isNaN(new Date(s + "T12:00:00Z"));
   if (periodo === "hoje") { de = ate = hoje; }
   else if (periodo === "ontem") { de = ate = ontem; }
+  else if (periodo === "custom" && dataOk(url.searchParams.get("de"))) {
+    // personalizado: datas escolhidas (AAAA-MM-DD); até hoje e no máximo 1 ano
+    de = url.searchParams.get("de"); ate = dataOk(url.searchParams.get("ate")) ? url.searchParams.get("ate") : de;
+    if (ate < de) [de, ate] = [ate, de];
+    if (ate > hoje) ate = hoje;
+    if (de > ate) de = ate;
+    const minimo = diaSP(new Date(new Date(ate + "T12:00:00-03:00").getTime() - 365 * 86400000).toISOString());
+    if (de < minimo) de = minimo;
+  }
   else { de = diaSP(new Date(Date.now() - (dias - 1) * 86400000).toISOString()); ate = hoje; }
   return { de, ate, hoje, desde: new Date(`${de}T00:00:00-03:00`).toISOString(), ateFim: new Date(`${ate}T23:59:59.999-03:00`).toISOString() };
 }

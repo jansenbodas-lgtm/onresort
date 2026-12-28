@@ -339,8 +339,19 @@ async function googleRelatorio(url, env) {
   const periodo = url.searchParams.get("periodo");
   const dias = Math.min(Math.max(parseInt(url.searchParams.get("dias") || "30", 10) || 30, 1), 90);
   let de, ate;
+  const dataOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "") && !isNaN(new Date(s + "T12:00:00Z"));
   if (periodo === "hoje") { de = ate = hoje; }
   else if (periodo === "ontem") { de = ate = ontem; }
+  else if (periodo === "custom") {
+    // personalizado: datas escolhidas (AAAA-MM-DD); até hoje e no máximo 1 ano
+    de = url.searchParams.get("de"); ate = url.searchParams.get("ate") || de;
+    if (!dataOk(de) || !dataOk(ate)) return json({ ok: false, error: "Escolha as datas do período." }, 400);
+    if (ate < de) [de, ate] = [ate, de];
+    if (ate > hoje) ate = hoje;
+    if (de > ate) de = ate;
+    const minimo = diaSP(new Date(new Date(ate + "T12:00:00-03:00").getTime() - 365 * 86400000).toISOString());
+    if (de < minimo) de = minimo;
+  }
   else { de = diaSP(new Date(Date.now() - (dias - 1) * 86400000).toISOString()); ate = hoje; }
   const emp = slugify(url.searchParams.get("emp") || "");
   const chave = `google_relatorio_${de}_${ate}`;

@@ -306,7 +306,8 @@ dialog h3{margin:0 0 12px;font-weight:500}
 </dialog>
 <dialog id="dlgRel">
   <h3>Relatório Google Ads × CRM</h3>
-  <div class="rel-top"><select id="relDias"><option value="hoje">Hoje</option><option value="ontem">Ontem</option><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="90">Últimos 90 dias</option></select>
+  <div class="rel-top"><select id="relDias"><option value="hoje">Hoje</option><option value="ontem">Ontem</option><option value="7">Últimos 7 dias</option><option value="30" selected>Últimos 30 dias</option><option value="90">Últimos 90 dias</option><option value="custom">Personalizado</option></select>
+    <span id="relCustom" hidden><input type="date" id="relDe" aria-label="De"> até <input type="date" id="relAte" aria-label="Até"></span>
     <button class="btn btn-l" id="relAtualizar">Atualizar agora</button><button class="btn btn-l" id="relCopiar" title="Copia o relatório em texto para colar na conversa com o Claude">Copiar para análise</button>
     <span class="small" id="relInfo"></span><span class="sp" style="flex:1"></span><button class="btn btn-l" id="relClose">Fechar</button></div>
   <div id="relBody"><p class="small">Carregando…</p></div>
@@ -682,12 +683,15 @@ $("#metaCopiar").onclick=function(){if(!metaDados)return;var t=metaTexto(metaDad
 /* Relatório Google Ads × CRM */
 var relDados=null,relSeq=0;
 var REL_NOME={hoje:"Hoje",ontem:"Ontem","7":"Últimos 7 dias","30":"Últimos 30 dias","90":"Últimos 90 dias"};
+function relNome(){var v=$("#relDias").value;if(v!=="custom")return REL_NOME[v]||"";var f=function(s){return s?s.split("-").reverse().join("/"):""},a=$("#relDe").value,b=$("#relAte").value||a;return"Personalizado: "+f(a)+(b&&b!==a?" a "+f(b):"")}
+function relQ(){var pv=$("#relDias").value;if(pv==="custom")return"periodo=custom&de="+encodeURIComponent($("#relDe").value)+"&ate="+encodeURIComponent($("#relAte").value||$("#relDe").value);return/^\d+$/.test(pv)?"dias="+pv:"periodo="+pv}
 function rs(v){return v==null?"—":"R$ "+Number(v).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2})}
-function relLoad(forcar){var seq=++relSeq;relDados=null;$("#relBody").innerHTML='<p class="small">Consultando o Google Ads ('+esc(REL_NOME[$("#relDias").value]||"")+')…</p>';$("#relInfo").textContent="";
-  var e=empAtual();var pv=$("#relDias").value;api("/api/google/relatorio?"+(/^\d+$/.test(pv)?"dias="+pv:"periodo="+pv)+(e?"&emp="+encodeURIComponent(e):"")+(forcar?"&atualizar=1":"")).then(function(d){
+function relLoad(forcar){var seq=++relSeq;relDados=null;$("#relCustom").hidden=$("#relDias").value!=="custom";if($("#relDias").value==="custom"&&!$("#relDe").value){$("#relBody").innerHTML='<p class="small">Escolha as datas do período.</p>';return}
+  $("#relBody").innerHTML='<p class="small">Consultando o Google Ads ('+esc(relNome())+')…</p>';$("#relInfo").textContent="";
+  var e=empAtual();api("/api/google/relatorio?"+relQ()+(e?"&emp="+encodeURIComponent(e):"")+(forcar?"&atualizar=1":"")).then(function(d){
     if(seq!==relSeq)return; // o período mudou enquanto esta consulta carregava
     if(!d.ok)throw new Error(d.error||"Falha");relDados=d;var t=d.totais;
-    $("#relInfo").textContent=(REL_NOME[$("#relDias").value]||"")+": "+(d.de===d.ate?dt(d.de+"T12:00:00",false):dt(d.de+"T12:00:00",false)+" a "+dt(d.ate+"T12:00:00",false))+" · atualizado "+new Date(d.atualizado_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+(e?" · leads de "+empNome(e):"");
+    $("#relInfo").textContent=(REL_NOME[$("#relDias").value]||"Personalizado")+": "+(d.de===d.ate?dt(d.de+"T12:00:00",false):dt(d.de+"T12:00:00",false)+" a "+dt(d.ate+"T12:00:00",false))+" · atualizado "+new Date(d.atualizado_em).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+(e?" · leads de "+empNome(e):"");
     var k=[["Gasto",rs(t.custo)],["Cliques",t.cliques],["Leads (Google)",t.leads],["Custo por lead",t.leads?rs(t.custo/t.leads):"—"],["Leads bons",t.qualificados],["Custo por lead bom",t.qualificados?rs(t.custo/t.qualificados):"—"],["Visitas",t.visitas],["Vendas",t.vendas]];
     var h='<div class="rel-kpis">'+k.map(function(x){return'<div><b>'+x[1]+'</b><span>'+x[0]+'</span></div>'}).join("")+'</div>';
     h+='<div class="small" style="margin-bottom:6px">“Leads bons” = chegaram a Consegui falar ou além (sem contar Sem interesse/Perdido). Os leads são ligados à campanha pelo clique do Google (gclid).</div>';
@@ -700,13 +704,14 @@ function relLoad(forcar){var seq=++relSeq;relDados=null;$("#relBody").innerHTML=
       h+='<h3 style="margin:16px 0 8px;font-size:16px">Renda familiar</h3><div class="small" style="margin-bottom:6px">Estimativa do Google. Faixas excluídas da campanha não aparecem.</div><div style="overflow:auto;max-height:30vh"><table class="rel-t"><thead><tr><th>Campanha</th><th>Faixa de renda</th><th>Gasto</th><th>Cliques</th><th>Conv. Google</th><th>Custo/conv.</th></tr></thead><tbody>'+
       rr.map(function(x){return'<tr><td>'+esc(x.campanha)+'</td><td>'+esc(RF[x.faixa]||x.faixa)+'</td><td class="'+(x.custo>=50&&!x.conversoes_google?"ruim":"")+'">'+rs(x.custo)+'</td><td>'+x.cliques+'</td><td class="'+(x.conversoes_google?"bom":"")+'">'+x.conversoes_google+'</td><td>'+(x.conversoes_google?rs(x.custo/x.conversoes_google):"—")+'</td></tr>'}).join("")+'</tbody></table></div>'}
     $("#relBody").innerHTML=h}).catch(function(err){if(seq!==relSeq)return;$("#relBody").innerHTML='<p class="small" style="color:var(--red)">Erro: '+esc(err.message)+'</p>'})}
-function relTexto(d){var L=["Relatório Google Ads × CRM · "+(REL_NOME[$("#relDias").value]||"")+" ("+d.de+(d.de===d.ate?"":" a "+d.ate)+")"+(d.empreendimento?" · "+d.empreendimento:""),"Totais: gasto "+rs(d.totais.custo)+", cliques "+d.totais.cliques+", leads "+d.totais.leads+", leads bons "+d.totais.qualificados+", visitas "+d.totais.visitas+", vendas "+d.totais.vendas,"","Campanha | status | gasto | cliques | conv. Google | leads CRM | leads bons | visitas | propostas | vendas"];
+function relTexto(d){var L=["Relatório Google Ads × CRM · "+relNome()+" ("+d.de+(d.de===d.ate?"":" a "+d.ate)+")"+(d.empreendimento?" · "+d.empreendimento:""),"Totais: gasto "+rs(d.totais.custo)+", cliques "+d.totais.cliques+", leads "+d.totais.leads+", leads bons "+d.totais.qualificados+", visitas "+d.totais.visitas+", vendas "+d.totais.vendas,"","Campanha | status | gasto | cliques | conv. Google | leads CRM | leads bons | visitas | propostas | vendas"];
   d.campanhas.forEach(function(c){L.push([c.nome,c.status,rs(c.custo),c.cliques,c.conversoes_google,c.leads,c.qualificados,c.visitas,c.propostas,c.vendas].join(" | "))});
   if(Array.isArray(d.renda)&&d.renda.length){L.push("","Renda familiar: campanha | faixa | gasto | cliques | conv. Google");d.renda.forEach(function(x){L.push([x.campanha,x.faixa,rs(x.custo),x.cliques,x.conversoes_google].join(" | "))})}
   if(Array.isArray(d.termos)){L.push("","Termo | campanha | gasto | cliques | conv. Google");d.termos.forEach(function(x){L.push([x.termo,x.campanha,rs(x.custo),x.cliques,x.conversoes_google].join(" | "))})}
   return L.join("\n")}
 $("#relBtn").onclick=function(){$("#dlgRel").showModal();relLoad(false)};
-$("#relDias").onchange=function(){relLoad(false)};
+$("#relDias").onchange=function(){if(this.value==="custom"&&!$("#relDe").value){var hj=new Date().toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"});$("#relAte").value=hj;$("#relDe").value=new Date(new Date(hj+"T12:00:00").getTime()-29*864e5).toISOString().slice(0,10)}relLoad(false)};
+$("#relDe").onchange=function(){relLoad(false)};$("#relAte").onchange=function(){relLoad(false)};
 $("#relAtualizar").onclick=function(){relLoad(true)};
 $("#relClose").onclick=function(){$("#dlgRel").close()};
 $("#relCopiar").onclick=function(){if(!relDados)return;var t=relTexto(relDados);(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast("Relatório copiado. Cole na conversa com o Claude.")}).catch(function(){prompt("Copie o texto:",t)})};
